@@ -40,6 +40,7 @@ alters these. The conformance review and repair steps R0–R9 are in
 | Android has no music until R2 | Feature regression on Android | R2: vendored OPL3 synth on all platforms |
 | Cursor colours may be inverted: the Win16 XOR bit (1 = white) is passed unchanged as SDL's data bit (1 = black) | Brush cursor drawn in the wrong colours | Check against the original during R5 |
 | The public `latest` release and git history still contain the removed OGG and addon files | Disc-derived content stays downloadable | Owner decides whether to replace the release and rewrite history (R1.5) |
+| The Android launcher icons are made from the `ABC.EXE` MAINICON (disc-derived) | Breaks rule 2 in the repo and the APK | Replace them with a project-made icon (R1) |
 | Original disc data only exists locally in a file manager Trash folder | Data can be lost on a Trash purge, so tests can't run | Restore the extracted tree outside Trash, or re-extract it with `docs/abc-re/tools/extract_mdf.sh` |
 
 ## Dropped on purpose
@@ -58,7 +59,7 @@ The fidelity decision requires every change from the original to be switchable. 
 listed once. "Claimed original" items say they reproduce the original but have no code evidence;
 R3 must confirm or correct them.
 
-**Port fixes (need a switch, on by default):** IGLO navigation and hotspot; word-entry audio not
+**Port fixes (need a switch, on by default):** IGLO navigation and hotspot (hover art rebuilt from 3046 `rzecz`, `src/scene.c`); word-entry audio not
 cut by the scene change; K/M voice alternation; SOK juice scoring; OWOCE per-item audio; FOKA balls;
 YETI arrows made inactive; clips that are absent or reused get their buttons disabled; TV buttons
 released after playback; finished activity stays on screen (no auto-return); Zgadywanka 1
@@ -74,4 +75,5 @@ orientation; layout of `alClient` backgrounds at 640×480; word-screen hover ove
 
 **Port additions (marked, may stay on):** ESC back/quit; F11 or Alt+Enter fullscreen; F12
 screenshot; mouse wheel and arrow keys scroll the train; PNG export with toast messages; all touch
-controls; the addon fallback directory.
+controls; the addon fallback directory; the IGLO photo built from the CC BY photo in `addon/IGLO/`
+and the disc's TV border (`src/recipes.c`).

@@ -123,7 +123,21 @@ commands. Fix stale README milestones.
   - *Android deletes its old bundled addon on upgrade.*
   - *The abc-re screenshots are removed, and the `.gitignore` PNG whitelist is gone.*
 - *Not done yet:*
-  - *Step 2's photo compositing still needs the Commons photo and the source film and frame.*
+  - *Step 2's IGLO photo is back as a recipe (2026-11-30): `addon/IGLO/igloo.bmp` is the Commons
+    photo (CC BY 3.0, Maurizio Ceol) scaled to 320×240 by `tools/make_iglo_photo.py`;
+    `src/recipes.c` takes the TV border common to the disc photo stills at run time and puts the
+    photo inside it. It matches the removed AVI apart from codec noise.*
+  - *The IGLO hover art is back as a recipe (2026-11-30). As the owner pointed out, it is the
+    hover picture of the IGLO word-screen object (3046 `rzecz`), which the first search missed
+    because it was scaled. `build_iglo_hover` in `src/scene.c` cuts the block out along its
+    outline, scales it to 170×115 at (7,−1) in the hotspot, maps colours to the 2009 palette and
+    draws the IGŁA word screen's needle (`3047.FRM` `tlo`) over the scene's own needle, as the
+    owner did. The needle is mapped onto the scene needle's exact shape and sampled only between
+    its black outlines, so no background shows beside it. About 61% of pixels are identical to the
+    removed BMP; the rest are along outlines, where GIMP interpolated while scaling.*
+  - *Missed by the first pass: the Android launcher icons (`android/icon/ic_launcher_32.png` and
+    `android/app/src/main/res/mipmap-*/`) are made from the `ABC.EXE` MAINICON by
+    `tools/make_android_icon.py`, so they are disc-derived. They need a project-made icon.*
   - *Step 5 (the release) and an optional history rewrite in both repos wait for the owner.*
 1. Delete `addon/MIDI/*.ogg` from the repo and from APK/desktop packaging; stop the release job from
    publishing them. Keep `tools/render_midi.py` only as a local dev aid, or delete it.

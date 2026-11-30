@@ -353,14 +353,14 @@ EOF
 ABC_DEBUG=1 SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy "$BIN" \
     --data "$DATA" --addon "$ROOT/addon" \
     --script "$TMP/iglo-letter.txt" > "$TMP/iglo-letter.log" 2>&1
-grep -q "IGLO hotspot at 148,48 .*sound=3046/rzecz" "$TMP/iglo-letter.log"
+grep -q "IGLO hotspot at 148,48 .*art=rebuilt, sound=3046/rzecz" "$TMP/iglo-letter.log"
 grep -q "audio cue (0.3 s)" "$TMP/iglo-letter.log"
 grep -q "scene=3046" "$TMP/iglo-letter.log"
-if ! cmp -s "$TMP/iglo-letter-rest.png" "$TMP/iglo-letter-hover.png"; then
-    echo "IGLO hotspot changed the picture (no hover art is shipped)" >&2
+if cmp -s "$TMP/iglo-letter-rest.png" "$TMP/iglo-letter-hover.png"; then
+    echo "IGLO hover art (rebuilt from 3046/rzecz) not shown" >&2
     exit 1
 fi
-echo "   invisible IGLO hotspot plays the disc's hover cue; clicking opens word 3046"
+echo "   IGLO hotspot shows the rebuilt hover art and the disc's cue; clicking opens word 3046"
 
 echo "== addon fallback"
 cat > "$TMP/addon.txt" <<'EOF'
@@ -370,7 +370,8 @@ click 427 400
 wait 200
 dump
 EOF
-SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute \
+mkdir -p "$TMP/no-addon"
+SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --addon "$TMP/no-addon" --mute \
     --script "$TMP/addon.txt" > "$TMP/addon.log" 2>&1
 grep -q "scene=3046 .*video=0" "$TMP/addon.log"
 # Exercise the fallback with a throw-away addon built from the user's own
@@ -381,6 +382,26 @@ SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --addon "$TMP/addon" --mute \
     --script "$TMP/addon.txt" > "$TMP/addon2.log" 2>&1
 grep -q "scene=3046 .*video=1" "$TMP/addon2.log"
 echo "   IGLO photo button is off without the clip; an addon clip enables it"
+
+echo "== IGLO photo recipe"
+# The shipped Commons photo plus the TV border common to the disc stills
+# (src/recipes.c) stands in for the clip the disc lacks.
+cat > "$TMP/recipe.txt" <<EOF
+scene 3046
+wait 100
+click 427 400
+wait 300
+shot $TMP/recipe-tv.png
+dump
+wait 5200
+dump
+EOF
+ABC_DEBUG=1 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --addon "$ROOT/addon" --mute \
+    --script "$TMP/recipe.txt" > "$TMP/recipe.log" 2>&1
+grep -q "recipe IGLO: photo in disc border (8 stills)" "$TMP/recipe.log"
+[ "$(grep -c "scene=3046 .*video=1" "$TMP/recipe.log")" -eq 1 ]
+grep -q "scene=3046 .*video=0" "$TMP/recipe.log"
+echo "   photo shown in the disc's TV border for 5 s"
 
 echo "== word screen hover overlays"
 cat > "$TMP/wordhover.txt" <<EOF

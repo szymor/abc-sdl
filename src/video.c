@@ -34,6 +34,8 @@ struct VideoPlayer {
     uint64_t frame_ms;
 #endif
     SDL_Texture *tex;
+    bool still;          /* video_open_still: no decoder, fixed duration */
+    uint64_t still_end_ms;
     int width, height;
     bool finished;
     bool has_audio;
@@ -345,8 +347,90 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
 #endif
 }
 
+VideoPlayer *video_open_still(SDL_Renderer *renderer, SDL_Surface *picture,
+                              uint64_t duration_ms)
+{
+    if (!renderer || !picture)
+        return NULL;
+    SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer, picture);
+    if (!tex)
+        return NULL;
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
+    VideoPlayer *v = xcalloc(1, sizeof(*v));
+    v->tex = tex;
+    v->still = true;
+    v->width = picture->w;
+    v->height = picture->h;
+    v->still_end_ms = SDL_GetTicks() + duration_ms;
+    /* Same audio handover as a real clip: stop one-shots and any previous
+       video soundtrack; the still itself is silent. */
+    audio_play_video(NULL, 1.0f);
+    return v;
+}
+
+SDL_Surface *video_decode_first_frame(const char *path)
+{
+#ifdef HAVE_FFMPEG
+    AVFormatContext *fmt = NULL;
+    if (avformat_open_input(&fmt, path, NULL, NULL) < 0)
+        return NULL;
+    SDL_Surface *out = NULL;
+    AVCodecContext *ctx = NULL;
+    AVPacket *pkt = av_packet_alloc();
+    AVFrame *fr = av_frame_alloc();
+    struct SwsContext *sws = NULL;
+    if (!pkt || !fr || avformat_find_stream_info(fmt, NULL) < 0)
+        goto done;
+    int vs = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+    if (vs < 0)
+        goto done;
+    const AVCodec *codec = avcodec_find_decoder(fmt->streams[vs]->codecpar->codec_id);
+    if (!codec || !(ctx = avcodec_alloc_context3(codec)) ||
+        avcodec_parameters_to_context(ctx, fmt->streams[vs]->codecpar) < 0 ||
+        avcodec_open2(ctx, codec, NULL) < 0)
+        goto done;
+    bool got = false;
+    while (!got && av_read_frame(fmt, pkt) >= 0) {
+        if (pkt->stream_index == vs && avcodec_send_packet(ctx, pkt) >= 0)
+            got = avcodec_receive_frame(ctx, fr) == 0;
+        av_packet_unref(pkt);
+    }
+    if (!got) {
+        avcodec_send_packet(ctx, NULL);
+        got = avcodec_receive_frame(ctx, fr) == 0;
+    }
+    if (!got)
+        goto done;
+    sws = sws_getContext(fr->width, fr->height, fr->format, fr->width, fr->height,
+                         AV_PIX_FMT_RGBA, SWS_POINT, NULL, NULL, NULL);
+    out = sws ? SDL_CreateSurface(fr->width, fr->height, SDL_PIXELFORMAT_RGBA32) : NULL;
+    if (out) {
+        uint8_t *dst[4] = {out->pixels, NULL, NULL, NULL};
+        int dst_ls[4] = {out->pitch, 0, 0, 0};
+        sws_scale(sws, (const uint8_t *const *)fr->data, fr->linesize, 0,
+                  fr->height, dst, dst_ls);
+    }
+done:
+    if (sws)
+        sws_freeContext(sws);
+    av_frame_free(&fr);
+    av_packet_free(&pkt);
+    avcodec_free_context(&ctx);
+    avformat_close_input(&fmt);
+    return out;
+#else
+    (void)path;
+    return NULL;
+#endif
+}
+
 bool video_tick(VideoPlayer *v, uint64_t now_ms)
 {
+    if (v && v->still) {
+        if (now_ms >= v->still_end_ms)
+            v->finished = true;
+        return !v->finished;
+    }
 #ifdef HAVE_FFMPEG
     if (!v || v->finished)
         return false;

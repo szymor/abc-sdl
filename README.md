@@ -85,7 +85,8 @@ Assets missing from the disc tree are looked up in an addon directory. The
 default is `./addon` in the repository root (also found as `../addon` when
 running from `build/`); `$ABC_ADDON` or `--addon DIR` overrides it. The disc
 tree always wins when it contains the file. The addon may hold only
-project-made files and is currently empty (see [`addon/README.md`](addon/README.md)).
+project-made files, each with author and licence; today that is one CC BY photo
+for IGLO (see [`addon/README.md`](addon/README.md)).
 
 Default start scene is `100` (splash). Useful options:
 
@@ -221,11 +222,15 @@ Requested fixes that are active by default:
 * **IGLO navigation:** the I word arrows are re-linked through IGLO (3046), so
   it is reachable by default; the arrow click sounds are re-pointed to IGLO's
   own samples (`46cm`/`46ck`), not the old IREK/IGŁA targets. The word screen
-  and puzzle already exist; its photo (`46_2.AVI`) is missing from the disc,
-  so the photo button stays disabled. The I letter playground has an
-  invisible hotspot over the baked igloo: hovering it plays the same 0.3 s
-  hover cue as the IGLO word-screen object (read from `FRM/3046.FRM`,
-  component `rzecz`), and clicking it opens IGLO.
+  and puzzle already exist; its photo (`46_2.AVI`) is missing from the disc
+  and is built at run time (see "Absent/reused clips"). The I letter
+  playground has a hotspot over the baked igloo. Hovering it shows the IGLO
+  word-screen object's hover picture (`FRM/3046.FRM`, component `rzecz`),
+  scaled into the igloo's place in the scene's palette, with the needle of
+  the IGŁA word screen (`FRM/3047.FRM`) drawn over the scene's own needle,
+  and plays that object's 0.3 s cue; clicking it opens IGLO.
+  The picture is rebuilt from the user's disc by `build_iglo_hover` in
+  `src/scene.c`.
 * **Word-entry audio:** clicking a word-screen arrow or a letter-playground
   object plays the target word's click WAV. That WAV is no longer stopped by
   the immediately following scene change, so the recording is actually audible
@@ -274,7 +279,9 @@ Requested fixes that are active by default:
   belonging to that word (`<word>_1.AVI` / `<word>_2.AVI`) exists. This
   disables `4_1` and `135_1` and also stops words 6 and 135 from playing the
   unrelated `9_2.AVI` (the ladybird) through their photo buttons. The IGLO
-  photo `46_2.AVI` is missing from the disc. Disabled buttons use the
+  photo `46_2.AVI` is missing from the disc; a port addition builds it at run
+  time from the CC BY photo in `addon/IGLO/` and the TV border common to the
+  disc's photo stills (`src/recipes.c`), shown silently for 5 s. Disabled buttons use the
   flat yellow placeholder baked into `tlo`; no translucent hotspot tint is
   drawn over it.
 * **Puzzle board:** the `p01…p14` slots are filled with their VCL `Color` and

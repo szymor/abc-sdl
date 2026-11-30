@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "scene.h"
 #include "font.h"
+#include "recipes.h"
 #include "util.h"
 
 #include <math.h>
@@ -526,6 +527,10 @@ void modules_setup(Scene *s, const char *data_root)
             if (f && check) {
                 char *p = scene_resolve_asset(s, check);
                 exists = file_exists(p);
+                /* Port addition: a clip the disc lacks but a recipe can
+                   build from it (src/recipes.c). */
+                if (!exists && recipe_has_clip(s->data_root, s->addon_root, check))
+                    exists = true;
                 if (getenv("ABC_DEBUG"))
                     fprintf(stderr, "media %s <- %s (%s) disabled=%d\n",
                             buttons[i], check, p, (int)!exists);
@@ -1583,8 +1588,9 @@ static bool tv_click(Scene *s, int x, int y, Comp *hit)
         fprintf(stderr, "TV button %s active\n", hit->name);
     char *path = scene_resolve_asset(s, which);
     bool exists = file_exists(path);
+    bool recipe = !exists && recipe_has_clip(s->data_root, s->addon_root, which);
     click_visual(s, hit);
-    if (!exists) {
+    if (!exists && !recipe) {
         free(path);
         return true;
     }
@@ -1604,7 +1610,8 @@ static bool tv_click(Scene *s, int x, int y, Comp *hit)
         s->video = NULL;
     }
     bool music_active = audio_music_signature() != NULL;
-    s->video = video_open(s->renderer, path);
+    s->video = recipe ? recipe_open_clip(s->renderer, s->data_root, s->addon_root, which)
+                      : video_open(s->renderer, path);
     s->video_fullscreen = false;
     if (!s->video) {
         /* FFmpeg unavailable or codec unsupported: keep a placeholder card. */

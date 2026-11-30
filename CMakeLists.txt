@@ -21,6 +21,7 @@ set(ABC_SOURCES
   src/font.c
   src/video.c
   src/ne.c
+  src/recipes.c
   src/platform/platform.c
 )
 

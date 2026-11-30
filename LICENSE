@@ -28,3 +28,8 @@ sounds, music, films, scene data and the original executable) are
 (c) 1996 OPTIMUS NEXUS / "WiT & Luk" and are not included in this repository
 or in any build made from it.  The port reads them from the user's own disc
 at run time.
+
+addon/IGLO/igloo.bmp is a scaled copy of "Un igloo ma non siamo in alaska
+ma nei pressi della Pala di Santa" by Maurizio Ceol, licensed under
+CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/); see
+addon/README.md for the source and the changes made.

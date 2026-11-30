@@ -1086,25 +1086,299 @@ static MIX_Audio *load_iglo_hover_wave(const char *data_root)
     return a;
 }
 
-/* Port fix (IGLO reachable): an invisible hotspot over the igloo baked into
-   the I letter playground (2009) that opens IGLO (3046).  The previous
-   hand-edited hover artwork was derived from the disc and is no longer
-   shipped, so hovering shows no picture change; it only plays the cue. */
+/* IGLO hover art, rebuilt from the user's disc.
+
+   The owner made the original addon art by hand in GIMP: the hover picture
+   of the IGLO word-screen object (3046 / rzecz, a block-wall igloo) scaled
+   down and pasted over the igloo baked into the I letter playground (2009),
+   in that scene's palette, with a needle overlaid on top.  This
+   recipe repeats those steps on the user's own data:
+
+   1. Block shape: the rzecz picture outside its thick black outline is
+      3046 background.  Pixels reachable from the picture border without
+      crossing a dark pixel (R+G+B < kIgloDark) are background; the rest is
+      the block.
+   2. The block is scaled (nearest neighbour) to kIgloW x kIgloH and placed
+      at kIgloX,kIgloY inside the 187x115 hotspot, over the 2009 Tlo
+      pixels.  Size and offset were fitted to the owner's edit.
+   3. Each pasted colour is replaced by the nearest entry of the 2009 Tlo
+      palette, as GIMP does when pasting into an indexed image (checked: the
+      most common colour pairs of the edit are exactly these mappings).
+   4. The needle goes back on top.  As in the
+      owner's edit, the needle sprite of the IGŁA word screen (3047 tlo) is
+      overlaid on the I scene's needle, so its edges meet that needle where
+      it leaves the hotspot.  Both needles are straight and tapered; the I
+      scene's needle runs from its tip kNeedleTip to the outline pixels
+      kNeedleBaseL/kNeedleBaseR on the hotspot's last row (measured from 2009
+      Tlo).  Each pixel inside that shape takes the IGŁA pixel at the same
+      relative place: rows kIglaRow0..kIglaRow1 of the IGŁA shaft (tip end
+      to eye end), and the same fraction of the row's width between the needle's
+      black outlines (mirrored, since the IGŁA needle leans the other way).
+      The IGŁA row spans are measured at run time from the outline pixels
+      (igla_row_span), so every sample is a needle pixel and nothing of the
+      background behind either needle can show.
+
+   The result matches the removed addon BMP in about 61% of pixels; the rest
+   differ along outlines, where GIMP interpolated while scaling. */
+enum { kIgloLeft = 148, kIgloTop = 48, kIgloPatchW = 187, kIgloPatchH = 115 };
+enum { kIgloX = 7, kIgloY = -1, kIgloW = 170, kIgloH = 115 };
+enum { kIgloDark = 200 };
+/* I scene needle (2009 Tlo coordinates): tip, and its outline pixels on the
+   hotspot's last row. */
+enum { kNeedleTipX = 231, kNeedleTipY = 52 };
+enum { kNeedleBaseY = kIgloTop + kIgloPatchH - 1, kNeedleBaseL = 180, kNeedleBaseR = 188 };
+/* IGŁA needle (3047 tlo): the shaft rows that lie over plain snow, down to
+   just above the eye (higher up, its outline blends with the mountain behind
+   it), and a point on its axis per row (x = kIglaAxisA * y + kIglaAxisB, from
+   the outline pixels of rows 92..172). */
+enum { kIglaRow0 = 116, kIglaRow1 = 172 };
+enum { kIglaLight = 400, kIglaOutline = 300 };
+static const float kIglaAxisA = 0.9673f, kIglaAxisB = -69.74f;
+
+static const DfmComponent *load_frm_component(const char *data_root, const char *frm,
+                                              const char *name, DfmComponent ***recs_out,
+                                              int *n_out, unsigned char **buf_out)
+{
+    *recs_out = NULL;
+    *n_out = 0;
+    *buf_out = NULL;
+    char *path = resolve_asset(data_root, frm);
+    size_t len = 0;
+    unsigned char *buf = path_exists(path) ? read_file(path, &len) : NULL;
+    free(path);
+    if (!buf)
+        return NULL;
+    int n = 0;
+    DfmComponent **recs = dfm_parse(buf, len, &n);
+    const DfmComponent *found = NULL;
+    for (int i = 0; recs && i < n && !found; i++)
+        found = dfm_find_named(recs[i], name);
+    *recs_out = recs;
+    *n_out = n;
+    *buf_out = buf;
+    return found;
+}
+
+static SDL_Surface *comp_bitmap(const DfmComponent *c, const char *prop)
+{
+    return c ? bmp_surface(dfm_prop((DfmComponent *)c, prop)) : NULL;
+}
+
+static uint32_t nearest_palette(const SDL_Palette *pal, uint8_t r, uint8_t g, uint8_t b)
+{
+    int best = 0;
+    long bd = -1;
+    for (int i = 0; i < pal->ncolors; i++) {
+        long dr = (long)pal->colors[i].r - r, dg = (long)pal->colors[i].g - g,
+             db = (long)pal->colors[i].b - b;
+        long d = dr * dr + dg * dg + db * db;
+        if (bd < 0 || d < bd) {
+            bd = d;
+            best = i;
+        }
+    }
+    const SDL_Color *c = &pal->colors[best];
+    return 0xFF000000u | ((uint32_t)c->r << 16) | ((uint32_t)c->g << 8) | c->b;
+}
+
+static uint32_t px_at(const SDL_Surface *s, int x, int y)
+{
+    return ((const uint32_t *)((const unsigned char *)s->pixels + y * s->pitch))[x];
+}
+
+static bool iglo_dark(const SDL_Surface *s, int x, int y)
+{
+    uint32_t p = px_at(s, x, y);
+    return (int)((p >> 16) & 255) + (int)((p >> 8) & 255) + (int)(p & 255) < kIgloDark;
+}
+
+/* Block mask of the rzecz picture (1 = block), see step 1. */
+static unsigned char *iglo_block_mask(const SDL_Surface *rz)
+{
+    int w = rz->w, h = rz->h, total = w * h;
+    unsigned char *out = xcalloc((size_t)total, 1); /* 1 = background */
+    int *stack = xmalloc(sizeof(int) * (size_t)total);
+    int sp = 0;
+#define IGLO_DARK(X, Y) iglo_dark(rz, (X), (Y))
+    for (int x = 0; x < w; x++)
+        for (int k = 0; k < 2; k++) {
+            int y = k ? h - 1 : 0;
+            if (!out[y * w + x] && !IGLO_DARK(x, y)) { out[y * w + x] = 1; stack[sp++] = y * w + x; }
+        }
+    for (int y = 0; y < h; y++)
+        for (int k = 0; k < 2; k++) {
+            int x = k ? w - 1 : 0;
+            if (!out[y * w + x] && !IGLO_DARK(x, y)) { out[y * w + x] = 1; stack[sp++] = y * w + x; }
+        }
+    while (sp) {
+        int p = stack[--sp], x = p % w, y = p / w;
+        const int nb[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int k = 0; k < 4; k++) {
+            int X = x + nb[k][0], Y = y + nb[k][1];
+            if (X < 0 || Y < 0 || X >= w || Y >= h || out[Y * w + X] || IGLO_DARK(X, Y))
+                continue;
+            out[Y * w + X] = 1;
+            stack[sp++] = Y * w + X;
+        }
+    }
+#undef IGLO_DARK
+    free(stack);
+    for (int i = 0; i < total; i++)
+        out[i] = !out[i];
+    return out;
+}
+
+static int px_sum(const SDL_Surface *s, int x, int y)
+{
+    uint32_t p = px_at(s, x, y);
+    return (int)((p >> 16) & 255) + (int)((p >> 8) & 255) + (int)(p & 255);
+}
+
+/* Span [l, r] of the IGŁA needle on row y.  From a light pixel near the axis
+   walk out to the first outline pixel (R+G+B < kIglaOutline) on each side,
+   then through at most two more dark pixels (R+G+B < kIgloDark): the
+   outline is up to three pixels thick, and stopping there keeps the
+   mountain behind the needle out of the span. */
+static bool igla_row_span(const SDL_Surface *t, int y, int *l, int *r)
+{
+    int c = (int)lroundf(kIglaAxisA * (float)y + kIglaAxisB);
+    int seed = -1;
+    for (int d = 0; d <= 3 && seed < 0; d++) {
+        if (c + d >= 0 && c + d < t->w && px_sum(t, c + d, y) >= kIglaLight)
+            seed = c + d;
+        else if (c - d >= 0 && c - d < t->w && px_sum(t, c - d, y) >= kIglaLight)
+            seed = c - d;
+    }
+    if (seed < 0)
+        return false;
+    int edge[2];
+    for (int k = 0; k < 2; k++) {
+        int step = k ? 1 : -1, x = seed, n = 0;
+        while (n < 12 && x + step >= 0 && x + step < t->w && px_sum(t, x, y) >= kIglaOutline) {
+            x += step;
+            n++;
+        }
+        if (px_sum(t, x, y) >= kIglaOutline)
+            return false;
+        for (int m = 0; m < 2 && x + step >= 0 && x + step < t->w &&
+                        px_sum(t, x + step, y) < kIgloDark; m++)
+            x += step;
+        edge[k] = x;
+    }
+    *l = edge[0];
+    *r = edge[1];
+    return *r - *l <= 24;
+}
+
+static SDL_Surface *build_iglo_hover(Scene *s, const char *data_root)
+{
+    Comp *tlo_c = scene_find(s, "Tlo");
+    if (!tlo_c || !tlo_c->src)
+        return NULL;
+    DfmComponent **recs = NULL, **recs2 = NULL;
+    int nrecs = 0, nrecs2 = 0;
+    unsigned char *buf = NULL, *buf2 = NULL;
+    const DfmComponent *rz_c = load_frm_component(data_root, "frm/3046.FRM", "rzecz",
+                                                  &recs, &nrecs, &buf);
+    const DfmComponent *ig_c = load_frm_component(data_root, "frm/3047.FRM", "tlo",
+                                                  &recs2, &nrecs2, &buf2);
+    SDL_Surface *rz8 = comp_bitmap(rz_c, "_BMP.Data");
+    SDL_Surface *ig8 = comp_bitmap(ig_c, "Picture.Data");
+    SDL_Surface *tlo8 = comp_bitmap(tlo_c->src, "Picture.Data");
+    dfm_free(recs, nrecs);
+    dfm_free(recs2, nrecs2);
+    free(buf);
+    free(buf2);
+    SDL_Surface *rz = rz8 ? SDL_ConvertSurface(rz8, SDL_PIXELFORMAT_ARGB8888) : NULL;
+    SDL_Surface *ig = ig8 ? SDL_ConvertSurface(ig8, SDL_PIXELFORMAT_ARGB8888) : NULL;
+    SDL_Surface *tlo = tlo8 ? SDL_ConvertSurface(tlo8, SDL_PIXELFORMAT_ARGB8888) : NULL;
+    SDL_Palette *pal = tlo8 ? SDL_GetSurfacePalette(tlo8) : NULL;
+    SDL_Surface *out = NULL;
+    int span_l[kIglaRow1 - kIglaRow0 + 1], span_r[kIglaRow1 - kIglaRow0 + 1];
+    if (!rz || !ig || !tlo || !pal || tlo->w < kIgloLeft + kIgloPatchW ||
+        tlo->h < kIgloTop + kIgloPatchH || ig->h <= kIglaRow1)
+        goto done;
+    for (int y = kIglaRow0; y <= kIglaRow1; y++)
+        if (!igla_row_span(ig, y, &span_l[y - kIglaRow0], &span_r[y - kIglaRow0])) {
+            log_warn("IGLO hover: IGŁA needle not found on row %d", y);
+            goto done;
+        }
+
+    out = SDL_CreateSurface(kIgloPatchW, kIgloPatchH, SDL_PIXELFORMAT_ARGB8888);
+    if (!out)
+        goto done;
+    unsigned char *block = iglo_block_mask(rz);
+    for (int y = 0; y < kIgloPatchH; y++) {
+        uint32_t *o = (uint32_t *)((unsigned char *)out->pixels + y * out->pitch);
+        for (int x = 0; x < kIgloPatchW; x++) {
+            o[x] = px_at(tlo, kIgloLeft + x, kIgloTop + y);
+            int sx = x - kIgloX, sy = y - kIgloY;
+            if (sx < 0 || sy < 0 || sx >= kIgloW || sy >= kIgloH)
+                continue;
+            int vx = sx * rz->w / kIgloW, vy = sy * rz->h / kIgloH;
+            if (!block[vy * rz->w + vx])
+                continue;
+            uint32_t p = px_at(rz, vx, vy);
+            o[x] = nearest_palette(pal, (p >> 16) & 255, (p >> 8) & 255, p & 255);
+        }
+    }
+    free(block);
+
+    /* Step 4: the IGŁA needle over the I scene's needle. */
+    for (int Y = kNeedleTipY; Y <= kNeedleBaseY; Y++) {
+        float f = (float)(Y - kNeedleTipY) / (float)(kNeedleBaseY - kNeedleTipY);
+        float xl = (float)kNeedleTipX + f * (float)(kNeedleBaseL - kNeedleTipX);
+        float xr = (float)kNeedleTipX + f * (float)(kNeedleBaseR - kNeedleTipX);
+        int x0 = (int)lroundf(xl), x1 = (int)lroundf(xr);
+        int iy = kIglaRow0 + (int)lroundf(f * (float)(kIglaRow1 - kIglaRow0));
+        int l = span_l[iy - kIglaRow0], r = span_r[iy - kIglaRow0];
+        uint32_t *o = (uint32_t *)((unsigned char *)out->pixels + (Y - kIgloTop) * out->pitch);
+        for (int X = x0; X <= x1; X++) {
+            if (X < kIgloLeft || X >= kIgloLeft + kIgloPatchW)
+                continue;
+            /* Mirrored: the I needle's left edge is the IGŁA needle's right.
+               The end pixels of the row are always the outline, so both
+               outlines stay unbroken where the needle narrows to the tip;
+               inner pixels take the middle of their share of the IGŁA row. */
+            int m = x1 - x0 + 1, n = r - l + 1, k = x1 - X;
+            int ix = k == 0 ? l : k == m - 1 ? r : l + (int)(((float)k + 0.5f) * (float)n / (float)m);
+            uint32_t p = px_at(ig, ix, iy);
+            o[X - kIgloLeft] = nearest_palette(pal, (p >> 16) & 255, (p >> 8) & 255, p & 255);
+        }
+    }
+done:
+    SDL_DestroySurface(rz);
+    SDL_DestroySurface(ig);
+    SDL_DestroySurface(tlo);
+    SDL_DestroySurface(rz8);
+    SDL_DestroySurface(ig8);
+    SDL_DestroySurface(tlo8);
+    return out;
+}
+
+/* Port fix (IGLO reachable): a hotspot over the igloo baked into the I letter
+   playground (2009) that opens IGLO (3046).  Hovering shows the art rebuilt
+   by build_iglo_hover and plays the IGLO object's cue; if the art can't be
+   built from the user's data the hotspot stays invisible. */
 static void add_iglo_hotspot(Scene *s, const char *data_root)
 {
+    SDL_Surface *art = build_iglo_hover(s, data_root);
+    SDL_Texture *tex = art ? SDL_CreateTextureFromSurface(s->renderer, art) : NULL;
+    SDL_DestroySurface(art);
+
     s->comps = xrealloc(s->comps, (size_t)(s->ncomps + 1) * sizeof(Comp));
     Comp *c = &s->comps[s->ncomps++];
     memset(c, 0, sizeof(*c));
     snprintf(c->name, sizeof(c->name), "IGLO");
     c->cls = CC_ZAMIEN;
-    c->left = c->home_left = 148;
-    c->top = c->home_top = 48;
-    c->width = 187;
-    c->height = 115;
+    c->left = c->home_left = kIgloLeft;
+    c->top = c->home_top = kIgloTop;
+    c->width = kIgloPatchW;
+    c->height = kIgloPatchH;
     c->visible = c->visible0 = true;
     c->enabled = true;
     c->normal = -2;
-    c->abnormal = -2;
+    c->abnormal = tex ? 1 : -2;
     c->state = ST_NORMAL;
     c->move_to_normal = true;
     c->move_to_abnormal = true;
@@ -1112,12 +1386,19 @@ static void add_iglo_hotspot(Scene *s, const char *data_root)
     c->modal_result = 3046;
     c->auto_click_exit = true;
     c->src = NULL;
+    if (tex) {
+        c->tex = tex;
+        c->tex_w = c->frame_w = kIgloPatchW;
+        c->tex_h = c->frame_h = kIgloPatchH;
+        c->frame_count = 1;
+    }
 
     c->wav_abnormal = load_iglo_hover_wave(data_root);
     c->autoplay_abnormal = (c->wav_abnormal != NULL);
 
     if (getenv("ABC_DEBUG"))
-        log_info("IGLO hotspot at 148,48 (187x115, sound=%s)",
+        log_info("IGLO hotspot at %d,%d (%dx%d, art=%s, sound=%s)", kIgloLeft, kIgloTop,
+                 kIgloPatchW, kIgloPatchH, tex ? "rebuilt" : "none",
                  c->wav_abnormal ? "3046/rzecz" : "none");
 }
 
