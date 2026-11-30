@@ -23,14 +23,23 @@ bool str_iends(const char *s, const char *suffix);
 char *str_lower(char *s);
 
 /* Resolve a Windows-style scene path ("\\WAV\\7ck.WAV") inside root,
-   case-insensitively. Returns a malloc'ed POSIX path. */
+   case-insensitively.  `root` may be a folder, a CD image file or a folder
+   inside one.  Returns a malloc'ed path (an "IMAGE|MEMBER" path for
+   images). */
 char *resolve_asset(const char *root, const char *win_path);
 
 /* Same, but search `addon` after `root` if the file is absent from root. */
 char *resolve_asset_fallback(const char *root, const char *addon, const char *win_path);
 
-/* Return true if path names an existing file (or other filesystem object). */
+/* Return true if path names an existing file (or other filesystem object).
+   Paths may point inside a CD image: "IMAGE|/MEMBER" (see util.c). */
 bool path_exists(const char *path);
+bool path_is_dir(const char *path);
+/* True if `path` is a CD image file, or a folder inside one. */
+bool path_is_image(const char *path);
+/* Sorted entry names of a directory (on disk or inside an image). */
+char **dir_list(const char *path, int *count);
+void dir_list_free(char **names, int count);
 
 /* Join root + "/" + rel. */
 char *path_join(const char *root, const char *rel);

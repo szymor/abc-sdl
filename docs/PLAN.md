@@ -20,14 +20,14 @@ alters these. The conformance review and repair steps R0–R9 are in
 
 | # | Milestone | Status |
 |---|---|---|
-| 1 | Skeleton, file access, bitmap decoding | Done (SDL `SDL_LoadBMP`; own checked decoder pending, R5/R6) |
+| 1 | Skeleton, file access, bitmap decoding | Done: folder and CD image (ISO, raw MDF/BIN) back ends, own checked BMP decoder, viewer mode (R6, 2026-11-30) |
 | 2 | All formats (DFM, NE resources, WAV, MIDI, AVI) | DFM, WAV, AVI done; NE cursor reader done (2026-11-30); MIDI reader done and checked against `mido` on all 16 files (2026-11-30); own BMP decoder; DFM and BMP dumps match abc-re's `dfm.py` and Pillow on all 294 scenes (R6, 2026-11-30) |
 | 3 | Engine MVP, one screen end to end | Done |
 | 4 | All content | Done: 294 scenes, all modules playable |
 | 5 | Widgets | Done (crayon toolbar, palette, puzzle tray) |
 | 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors not scaled, maze `LIT_*` cursors unused, no settings file, licence notices missing (R5, R6, R9) |
 | 7 | Regression harness against the original | Not started (R8). Self-consistency tests exist in `tests/run.sh`. |
-| R | Repair steps R0–R9 | R0, R1, R2 done; R6 formats half done (2026-11-30); R1.5 (release, history) waits for the owner |
+| R | Repair steps R0–R9 | R0, R1, R2, R6 done (2026-11-30); R1.5 (release, history) waits for the owner |
 
 ## Risks
 
@@ -44,8 +44,8 @@ alters these. The conformance review and repair steps R0–R9 are in
 ## Dropped on purpose
 
 - CD-drive detection and the 256-colour display check (the original refuses lower depths).
-- The original `ABC.INI` data path (`Glowny=`): still read as a fallback today, to be replaced by a
-  settings file under `SDL_GetPrefPath()` (R6).
+- The original `ABC.INI` data path (`Glowny=`): replaced by `settings.ini` under
+  `SDL_GetPrefPath()` and a first-run dialog (R6, 2026-11-30); still read by development builds only.
 - GDI printing: replaced by PNG export (a port addition).
 - Installer (`INSTALUJ.EXE`), `AUTORUN.EXE`, `DEMO.EXE`, and Video for Windows redistributables
   (`VFW/`).

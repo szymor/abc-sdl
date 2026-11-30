@@ -70,16 +70,19 @@ cmake --build build -j
 ## Run
 
 ```bash
-./build/abc-sdl --data /path/to/abc
+./build/abc-sdl
 ```
 
-`--data` points at the extracted CD tree (the directory containing `FRM/`,
-`WAV/`, `MIDI/`, `AVI/`). If omitted, the app tries, in order:
+On first run the game opens the system file picker: choose the disc image
+(`.iso`, or a raw `.mdf`/`.bin` such as Alcohol 120%'s), or `ABC.EXE` inside a
+folder with the disc's files (`FRM/`, `WAV/`, `MIDI/`, `AVI/` next to it). The
+image is read in place, nothing is extracted. The choice is remembered in `settings.ini` under SDL's per-user
+data folder (`~/.local/share/abc-sdl/abc-sdl/` on Linux,
+`%APPDATA%\abc-sdl\abc-sdl\` on Windows); `--choose-data` asks again.
 
-1. `$ABC_DATA`
-2. `Glowny=` in `ABC.INI` in the current directory
-3. `./abc`
-4. `docs/abc-re/abc`
+`--data PATH` (an image or a folder) or `$ABC_DATA` overrides the remembered
+choice for one run. Development builds (not Release) also still try the
+original's `ABC.INI` (`Glowny=`), `./abc` and `docs/abc-re/abc`.
 
 Assets missing from the disc tree are looked up in an addon directory. The
 default is `./addon` in the repository root (also found as `../addon` when
@@ -98,6 +101,9 @@ Default start scene is `100` (splash). Useful options:
 --mute            disable audio
 --validate        parse all scenes and print statistics
 --shot ID         render one scene to a PNG and exit
+--view [NAME]     viewer: browse every bitmap of a scene ("3046"), jump to a
+                  component ("3046/rzecz") or play a clip ("AVI/9_2.AVI");
+                  arrows step bitmaps and scenes, Space animates frames
 --out FILE        output for --shot
 --script FILE     replay a click script (see Testing)
 ```
@@ -432,6 +438,9 @@ handling and task-cue playback, checks IGLO navigation, and plays video clips:
 ```bash
 DATA=docs/abc-re/abc tests/run.sh
 ```
+
+With `IMAGE=/path/to/ABC.mdf` (or `.iso`) the suite also reads the CD image
+and checks that it gives the same scenes, music and clips as the folder.
 
 Individual tools:
 

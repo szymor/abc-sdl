@@ -221,7 +221,7 @@ additions. Move every D2 "port fix" behind a switch (off by default under the de
 
 ### R6 — Core/tool split and formats cross-check
 
-*Status 2026-11-30: first half done (formats, core, checks); the player-side items are open.*
+*Status 2026-11-30: done.*
 - *CMake builds a headless `abc_core` static library (util, dfm, ne, bmp, wav, midi; no SDL), the
   player on top of it, and `abc-tool` (`dump-scene`, `dump-bmp`, `dump-wav`, `dump-cursor`,
   `dump-midi`, `self-test`).*
@@ -238,9 +238,22 @@ additions. Move every D2 "port fix" behind a switch (off by default under the de
   abc-re's `dfm.py` and every bitmap's size, palette and pixels with Pillow on all 294 scenes.
   Both run in `tests/run.sh`.*
 - *C17 with extensions off, `-Wpedantic -Wshadow`: clean.*
-- *Open: the ISO 9660 back end, remembering the data path under `SDL_GetPrefPath()` with a
-  first-run file dialog, dropping the `ABC.INI` and `docs/abc-re/abc` fallbacks from release
-  builds, and the viewer mode.*
+- *CD images: `src/discimage.c` (core) reads ISO 9660 from `.iso` (2048-byte sectors) and raw
+  images such as the owner's Alcohol 120% `.mdf` (2352-byte Mode 2 XA, also Mode 1 and 2448 with
+  subchannel), indexes the tree (case-insensitive, `;1` and trailing `.` ignored) and reads whole
+  files. `util.c` paths of the form `IMAGE|/MEMBER` reach into it, so the engine code is
+  unchanged; clips go to FFmpeg from memory. From the MDF: all 294 scenes render identically to
+  the folder, clips and music play, and `abc-tool self-test` passes (also on an ISO made from it).*
+- *Data path: `--data`, Android's imported copy, `$ABC_DATA`, then `settings.ini` under
+  `SDL_GetPrefPath()`; otherwise the system file picker opens (titled in Polish and English): a disc
+  image, or `ABC.EXE` standing for its folder. The choice is checked for `ABC.EXE` and `FRM/` and
+  remembered; `--choose-data` asks again. No SDL message box: its X11 version cannot draw UTF-8.
+  `ABC.INI` and the checkout folders are tried only in development builds (`NDEBUG` unset).*
+- *Viewer mode: `abc-sdl --view [SCENE[/COMPONENT] | AVI/NAME.AVI]` shows every bitmap of a scene
+  decoded by `src/bmp.c`, unkeyed, with size, depth, palette and frames (Space animates), or plays
+  a clip; `--view NAME --out FILE.png` writes one view.*
+- *Open: Android still imports a folder; picking an image there through SDL's file dialog and
+  reading it in place (persisted URI permission) is left for later (R9 or a follow-up).*
 
 Split the CMake build into a headless `abc_core` library (util, dfm, NE resource reader, BMP/WAV
 readers) and the player; add `abc-tool` with `dump-scene`, `dump-bmp`, `dump-cursor`,

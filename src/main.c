@@ -7,6 +7,8 @@
 #include "opl.h"
 #include "platform/platform.h"
 #include "scene.h"
+#include "settings.h"
+#include "viewer.h"
 #include "util.h"
 
 #include <SDL3/SDL.h>
@@ -43,17 +45,55 @@ typedef struct {
     const char *script;
     const char *midi_dump;
     const char *midi_render;
+    bool choose_data;
+    bool view;
+    const char *view_name;
 } Options;
 
 static bool dir_exists(const char *path)
 {
-    DIR *d = opendir(path);
-    if (!d)
-        return false;
-    closedir(d);
-    return true;
+    return path_is_dir(path);   /* folders, CD images and folders inside them */
 }
 
+/* A content root holds ABC.EXE and FRM/.  `candidate` may be a folder, a
+   CD image (.iso/.mdf/.bin) or a folder inside one; for an image whose files
+   sit one folder down, that folder is used.  Returns a malloc'ed root or
+   NULL. */
+static char *content_root(const char *candidate)
+{
+    if (!candidate || !*candidate)
+        return NULL;
+    char *exe = resolve_asset(candidate, "ABC.EXE");
+    char *frm = resolve_asset(candidate, "FRM");
+    bool ok = path_exists(exe) && path_is_dir(frm);
+    free(exe);
+    free(frm);
+    if (ok)
+        return xstrdup(candidate);
+    if (!path_is_image(candidate) || strchr(candidate, '|'))
+        return NULL;
+    int n = 0;
+    char **names = dir_list(candidate, &n);
+    char *found = NULL;
+    for (int i = 0; i < n && !found; i++) {
+        char *sub = path_join(candidate, names[i]);
+        if (path_is_dir(sub)) {
+            char *e = resolve_asset(sub, "ABC.EXE");
+            char *f = resolve_asset(sub, "FRM");
+            if (path_exists(e) && path_is_dir(f))
+                found = xstrdup(sub);
+            free(e);
+            free(f);
+        }
+        free(sub);
+    }
+    dir_list_free(names, n);
+    return found;
+}
+
+#ifndef NDEBUG
+/* Development builds only: the original's ABC.INI (Glowny=) and the usual
+   checkout locations.  Release builds drop these (docs/PLAN.md). */
 static char *ini_root(void)
 {
     size_t len = 0;
@@ -85,47 +125,115 @@ static char *ini_root(void)
     free(data);
     return root;
 }
+#endif
 
-static const char *pick_data_root(const char *requested)
+/* Data root without asking: --data, the platform's imported copy
+   (Android), $ABC_DATA, the remembered choice, then (development builds)
+   ABC.INI and checkout folders.  NULL if none holds the game. */
+static char *pick_data_root(const char *requested)
 {
-    static char buf[1024];
     if (requested) {
-        snprintf(buf, sizeof(buf), "%s", requested);
-        return buf;
+        char *r = content_root(requested);
+        if (!r)
+            log_error("%s does not contain ABC.EXE and FRM/ (a folder or CD image of the disc)",
+                      requested);
+        return r;
     }
-    const char *platform_root = platform_data_root_default();
-    if (platform_root && *platform_root) {
-        char probe[1024];
-        snprintf(probe, sizeof(probe), "%s/FRM", platform_root);
-        if (dir_exists(probe))
-            return platform_root;
+    const char *tries[4] = {platform_data_root_default(), getenv("ABC_DATA"),
+                            settings_get("data"), NULL};
+    for (int i = 0; i < 3; i++) {
+        char *r = content_root(tries[i]);
+        if (r)
+            return r;
     }
-    const char *env = getenv("ABC_DATA");
-    if (env && *env) {
-        snprintf(buf, sizeof(buf), "%s", env);
-        return buf;
-    }
+#ifndef NDEBUG
     char *ini = ini_root();
-    if (ini && *ini) {
-        snprintf(buf, sizeof(buf), "%s", ini);
-        free(ini);
-        return buf;
-    }
+    char *r = content_root(ini);
     free(ini);
-    static const char *candidates[] = {
-        "abc",
-        "./abc",
-        "docs/abc-re/abc",
-        "../docs/abc-re/abc",
-        NULL,
+    if (r)
+        return r;
+    static const char *candidates[] = {"abc", "docs/abc-re/abc", "../docs/abc-re/abc", NULL};
+    for (int i = 0; candidates[i]; i++)
+        if ((r = content_root(candidates[i])))
+            return r;
+#endif
+    return NULL;
+}
+
+/* ---- first-run dialog (desktop) ----
+   One system file picker, no SDL message box: SDL's X11 message box cannot
+   draw UTF-8 (Polish letters came out garbled), while the file picker is
+   the desktop's own (xdg portal, zenity, Windows common dialog).  The user
+   picks a disc image, or ABC.EXE inside a folder with the game's files.
+   SDL's dialogs are asynchronous and may answer on another thread: pump
+   events until the callback has run. */
+typedef struct {
+    SDL_AtomicInt done;
+    char *picked;
+} DialogResult;
+
+static void SDLCALL dialog_done(void *userdata, const char *const *files, int filter)
+{
+    (void)filter;
+    DialogResult *r = userdata;
+    if (files && files[0])
+        r->picked = xstrdup(files[0]);
+    else if (!files)
+        log_warn("file dialog: %s", SDL_GetError());
+    SDL_SetAtomicInt(&r->done, 1);
+}
+
+static char *ask_data_root(SDL_Window *window)
+{
+    static const SDL_DialogFileFilter filters[] = {
+        {"Obraz płyty (ISO, MDF, BIN) lub ABC.EXE / Disc image or ABC.EXE", "iso;mdf;bin;img;exe"},
+        {"Wszystkie pliki / All files", "*"},
     };
-    for (int i = 0; candidates[i]; i++) {
-        char probe[1024];
-        snprintf(probe, sizeof(probe), "%s/FRM", candidates[i]);
-        if (dir_exists(probe))
-            return candidates[i];
+    const char *title =
+        "Wskaż obraz płyty „Moje Pierwsze ABC” albo ABC.EXE w folderze z grą / "
+        "Choose the disc image, or ABC.EXE in the game folder";
+    for (;;) {
+        DialogResult res = {{0}, NULL};
+        SDL_PropertiesID props = SDL_CreateProperties();
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, window);
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, (void *)filters);
+        SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 2);
+        SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title);
+        SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, dialog_done, &res, props);
+        SDL_DestroyProperties(props);
+        while (!SDL_GetAtomicInt(&res.done)) {
+            SDL_Event ev;
+            while (SDL_PollEvent(&ev))
+                if (ev.type == SDL_EVENT_QUIT) {
+                    /* The callback may still come; leak its string rather
+                       than race with it. */
+                    return NULL;
+                }
+            SDL_Delay(10);
+        }
+        if (!res.picked)
+            return NULL;   /* cancelled */
+        /* ABC.EXE stands for the folder that holds it. */
+        if (str_iends(res.picked, ".exe")) {
+            char *slash = strrchr(res.picked, '/');
+#ifdef _WIN32
+            char *bslash = strrchr(res.picked, '\\');
+            if (!slash || (bslash && bslash > slash))
+                slash = bslash;
+#endif
+            if (slash)
+                *slash = 0;
+        }
+        char *root = content_root(res.picked);
+        free(res.picked);
+        if (root) {
+            settings_set("data", root);
+            log_info("data root remembered in %s", settings_path() ? settings_path() : "?");
+            return root;
+        }
+        title = "To nie jest płyta „Moje Pierwsze ABC” — wybierz jeszcze raz / "
+                "That is not the Moje Pierwsze ABC disc — choose again";
     }
-    return "abc";
 }
 
 static const char *pick_addon_root(const char *requested)
@@ -166,7 +274,12 @@ static void usage(void)
 {
     puts("Moje Pierwsze ABC - SDL3 re-implementation\n"
          "usage: abc-sdl [options]\n"
-         "  --data DIR        content root (contains FRM/ WAV/ AVI/ MIDI/)\n"
+         "  --data PATH       the disc: a CD image (.iso, .mdf, .bin) or a folder with\n"
+         "                    its files (ABC.EXE, FRM/ ...); otherwise the remembered\n"
+         "                    choice, or a dialog on first run\n"
+         "  --choose-data     show the dialog again and remember the new choice\n"
+         "  --view [NAME]     viewer: bitmaps of scene NAME (\"3046\", \"3046/rzecz\")\n"
+         "                    or a clip (\"AVI/9_2.AVI\"); with --out, one PNG and exit\n"
          "  --addon DIR       fallback asset root (default: ./addon or ../addon)\n"
          "  --start ID        scene to open (default 100 = splash)\n"
          "  --scale N         integer window scale (default 2)\n"
@@ -211,6 +324,12 @@ static bool parse_args(int argc, char **argv, Options *o)
             o->shot_out = argv[++i];
         } else if (strcmp(a, "--script") == 0 && i + 1 < argc) {
             o->script = argv[++i];
+        } else if (strcmp(a, "--view") == 0) {
+            o->view = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-')
+                o->view_name = argv[++i];
+        } else if (strcmp(a, "--choose-data") == 0) {
+            o->choose_data = true;
         } else if (strcmp(a, "--midi-dump") == 0 && i + 1 < argc) {
             o->midi_dump = argv[++i];
         } else if (strcmp(a, "--midi-render") == 0 && i + 1 < argc) {
@@ -224,7 +343,6 @@ static bool parse_args(int argc, char **argv, Options *o)
             return false;
         }
     }
-    o->data_root = pick_data_root(o->data_root);
     return true;
 }
 
@@ -311,21 +429,21 @@ static int midi_render(const char *path, const char *out)
 
 static int validate(const char *data_root)
 {
-    char *dirpath = path_join(data_root, "FRM");
-    DIR *d = opendir(dirpath);
-    if (!d) {
+    char *dirpath = resolve_asset(data_root, "FRM");
+    int count = 0;
+    char **names = dir_list(dirpath, &count);
+    if (!path_is_dir(dirpath)) {
         log_error("cannot open %s", dirpath);
+        dir_list_free(names, count);
         free(dirpath);
         return 1;
     }
     int files = 0, records = 0, errors = 0;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (e->d_name[0] == '.')
+    for (int k = 0; k < count; k++) {
+        const char *fname = names[k];
+        if (!str_iends(fname, ".FRM"))
             continue;
-        if (!str_iends(e->d_name, ".FRM"))
-            continue;
-        char *path = path_join(dirpath, e->d_name);
+        char *path = path_join(dirpath, fname);
         size_t len = 0;
         unsigned char *buf = read_file(path, &len);
         if (!buf) {
@@ -337,7 +455,7 @@ static int validate(const char *data_root)
         int n = 0;
         DfmComponent **recs = dfm_parse(buf, len, &n);
         if (n == 0) {
-            log_error("%s: no records", e->d_name);
+            log_error("%s: no records", fname);
             errors++;
         }
         files++;
@@ -346,7 +464,7 @@ static int validate(const char *data_root)
         free(buf);
         free(path);
     }
-    closedir(d);
+    dir_list_free(names, count);
     free(dirpath);
     printf("scenes: %d\nstreams: %d\nparse errors: %d\n", files, records, errors);
     if (files != 294)
@@ -658,8 +776,18 @@ int main(int argc, char **argv)
     if (!parse_args(argc, argv, &opt))
         return 1;
 
-    if (opt.validate)
-        return validate(opt.data_root);
+    /* --data must name the game; otherwise the remembered or default root,
+       or (interactive desktop runs) the first-run dialog below. */
+    char *data_root = pick_data_root(opt.data_root);
+    if (opt.data_root && !data_root)
+        return 1;
+    if (opt.validate) {
+        if (!data_root) {
+            log_error("no game data found: pass --data FOLDER_OR_IMAGE");
+            return 1;
+        }
+        return validate(data_root);
+    }
     if (opt.midi_dump)
         return midi_dump(opt.midi_dump);
     if (opt.midi_render)
@@ -680,7 +808,7 @@ int main(int argc, char **argv)
 
     int ww = ABC_W * opt.scale, wh = ABC_H * opt.scale;
     SDL_WindowFlags wflags = SDL_WINDOW_RESIZABLE;
-    if (opt.shot_id >= 0 || opt.script)
+    if (opt.shot_id >= 0 || opt.script || (opt.view && opt.shot_out))
         wflags |= SDL_WINDOW_HIDDEN;
     if (opt.fullscreen)
         wflags |= SDL_WINDOW_FULLSCREEN;
@@ -713,6 +841,25 @@ int main(int argc, char **argv)
     }
     SDL_SetTextureScaleMode(canvas, SDL_SCALEMODE_NEAREST);
 
+    if (!data_root && platform_is_android() && platform_data_root_default())
+        data_root = xstrdup(platform_data_root_default());   /* imported by the Java side */
+    if (!data_root && !opt.script && opt.shot_id < 0 && !opt.choose_data &&
+        !(opt.view && opt.shot_out))
+        data_root = ask_data_root(window);
+    if (opt.choose_data) {
+        free(data_root);
+        data_root = ask_data_root(window);
+    }
+    if (!data_root) {
+        log_error("no game data: pass --data FOLDER_OR_IMAGE or choose the disc when asked");
+        SDL_DestroyTexture(canvas);
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+    opt.data_root = data_root;
+
     if (!opt.mute)
         audio_init();
 
@@ -720,6 +867,25 @@ int main(int argc, char **argv)
     log_info("data root: %s", opt.data_root);
     log_info("addon root: %s%s", opt.addon_root,
              dir_exists(opt.addon_root) ? "" : " (missing)");
+
+    if (opt.view) {
+        int rc;
+        if (opt.shot_out) {
+            SDL_SetRenderTarget(renderer, canvas);
+            rc = viewer_run(window, renderer, opt.data_root, opt.view_name, true);
+            if (!save_png(renderer, opt.shot_out))
+                rc = 1;
+            log_info("wrote %s", opt.shot_out);
+        } else {
+            rc = viewer_run(window, renderer, opt.data_root, opt.view_name, false);
+        }
+        SDL_DestroyTexture(canvas);
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+        audio_shutdown();
+        SDL_Quit();
+        return rc;
+    }
 
     if (opt.script) {
         int rc = run_script(renderer, canvas, opt.data_root, opt.addon_root,

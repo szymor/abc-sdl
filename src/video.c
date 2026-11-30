@@ -44,6 +44,100 @@ struct VideoPlayer {
 
 #ifdef HAVE_FFMPEG
 
+/* Clips are read whole into memory (they may live inside a CD image, see
+   util.c) and handed to FFmpeg through a custom AVIOContext. */
+typedef struct {
+    unsigned char *data;
+    size_t len, pos;
+} MemInput;
+
+static int mem_read(void *opaque, uint8_t *buf, int size)
+{
+    MemInput *m = opaque;
+    size_t left = m->len - m->pos;
+    if (left == 0)
+        return AVERROR_EOF;
+    size_t n = (size_t)size < left ? (size_t)size : left;
+    memcpy(buf, m->data + m->pos, n);
+    m->pos += n;
+    return (int)n;
+}
+
+static int64_t mem_seek(void *opaque, int64_t offset, int whence)
+{
+    MemInput *m = opaque;
+    if (whence & AVSEEK_SIZE)
+        return (int64_t)m->len;
+    int64_t base = 0;
+    switch (whence & ~AVSEEK_FORCE) {
+    case SEEK_SET: base = 0; break;
+    case SEEK_CUR: base = (int64_t)m->pos; break;
+    case SEEK_END: base = (int64_t)m->len; break;
+    default: return -1;
+    }
+    int64_t to = base + offset;
+    if (to < 0 || to > (int64_t)m->len)
+        return -1;
+    m->pos = (size_t)to;
+    return to;
+}
+
+static int open_input(AVFormatContext **fmt, const char *path)
+{
+    size_t len = 0;
+    unsigned char *data = read_file(path, &len);
+    if (!data)
+        return AVERROR(ENOENT);
+    MemInput *m = xcalloc(1, sizeof(*m));
+    m->data = data;
+    m->len = len;
+    unsigned char *iobuf = av_malloc(65536);
+    AVIOContext *pb = iobuf ? avio_alloc_context(iobuf, 65536, 0, m, mem_read, NULL, mem_seek) : NULL;
+    AVFormatContext *ctx = pb ? avformat_alloc_context() : NULL;
+    if (!ctx) {
+        if (pb) {
+            av_freep(&pb->buffer);
+            avio_context_free(&pb);
+        } else {
+            av_free(iobuf);
+        }
+        free(data);
+        free(m);
+        return AVERROR(ENOMEM);
+    }
+    ctx->pb = pb;
+    ctx->flags |= AVFMT_FLAG_CUSTOM_IO;
+    ctx->opaque = m;
+    int ret = avformat_open_input(&ctx, NULL, NULL, NULL);
+    if (ret < 0) {
+        /* avformat_open_input freed ctx; the custom I/O is still ours. */
+        av_freep(&pb->buffer);
+        avio_context_free(&pb);
+        free(data);
+        free(m);
+        return ret;
+    }
+    *fmt = ctx;
+    return 0;
+}
+
+static void close_input(AVFormatContext **fmt)
+{
+    if (!*fmt)
+        return;
+    AVIOContext *pb = (*fmt)->pb;
+    MemInput *m = (*fmt)->opaque;
+    avformat_close_input(fmt);
+    if (pb) {
+        av_freep(&pb->buffer);
+        avio_context_free(&pb);
+    }
+    if (m) {
+        free(m->data);
+        free(m);
+    }
+}
+
 static void put32(unsigned char *p, uint32_t v)
 {
     p[0] = (unsigned char)(v & 255);
@@ -232,19 +326,19 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
 {
 #ifdef HAVE_FFMPEG
     AVFormatContext *fmt = NULL;
-    int open_ret = avformat_open_input(&fmt, path, NULL, NULL);
+    int open_ret = open_input(&fmt, path);
     if (open_ret < 0) {
         log_warn("video: cannot open %s (%d)", path, open_ret);
         return NULL;
     }
     if (avformat_find_stream_info(fmt, NULL) < 0) {
         log_warn("video: cannot find streams in %s", path);
-        avformat_close_input(&fmt);
+        close_input(&fmt);
         return NULL;
     }
     int vstream = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
     if (vstream < 0) {
-        avformat_close_input(&fmt);
+        close_input(&fmt);
         return NULL;
     }
     AVStream *st = fmt->streams[vstream];
@@ -252,14 +346,14 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
     if (!codec) {
         log_warn("video %s: no decoder for codec %s", path,
                  avcodec_get_name(st->codecpar->codec_id));
-        avformat_close_input(&fmt);
+        close_input(&fmt);
         return NULL;
     }
     AVCodecContext *vctx = avcodec_alloc_context3(codec);
     if (!vctx || avcodec_parameters_to_context(vctx, st->codecpar) < 0 ||
         avcodec_open2(vctx, codec, NULL) < 0) {
         avcodec_free_context(&vctx);
-        avformat_close_input(&fmt);
+        close_input(&fmt);
         return NULL;
     }
     AVFrame *frame = av_frame_alloc();
@@ -268,7 +362,7 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
         av_frame_free(&frame);
         av_frame_free(&rgba);
         avcodec_free_context(&vctx);
-        avformat_close_input(&fmt);
+        close_input(&fmt);
         return NULL;
     }
     int w = vctx->width, h = vctx->height;
@@ -279,7 +373,7 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
         av_frame_free(&frame);
         av_frame_free(&rgba);
         avcodec_free_context(&vctx);
-        avformat_close_input(&fmt);
+        close_input(&fmt);
         return NULL;
     }
     struct SwsContext *sws = sws_getContext(w, h, vctx->pix_fmt, w, h,
@@ -289,7 +383,7 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
         av_frame_free(&frame);
         av_frame_free(&rgba);
         avcodec_free_context(&vctx);
-        avformat_close_input(&fmt);
+        close_input(&fmt);
         return NULL;
     }
     VideoPlayer *v = xcalloc(1, sizeof(*v));
@@ -372,7 +466,7 @@ SDL_Surface *video_decode_first_frame(const char *path)
 {
 #ifdef HAVE_FFMPEG
     AVFormatContext *fmt = NULL;
-    if (avformat_open_input(&fmt, path, NULL, NULL) < 0)
+    if (open_input(&fmt, path) < 0)
         return NULL;
     SDL_Surface *out = NULL;
     AVCodecContext *ctx = NULL;
@@ -416,7 +510,7 @@ done:
     av_frame_free(&fr);
     av_packet_free(&pkt);
     avcodec_free_context(&ctx);
-    avformat_close_input(&fmt);
+    close_input(&fmt);
     return out;
 #else
     (void)path;
@@ -485,7 +579,7 @@ void video_close(VideoPlayer *v)
     if (v->vctx)
         avcodec_free_context(&v->vctx);
     if (v->fmt)
-        avformat_close_input(&v->fmt);
+        close_input(&v->fmt);
 #else
     if (v->tex)
         SDL_DestroyTexture(v->tex);

@@ -19,7 +19,8 @@ Hard rules:
 - Every change from the original is a switchable port fix or a marked port addition, recorded in
   `docs/PLAN.md`.
 
-Commands (`DATA` = extracted disc tree containing `ABC.EXE`, `FRM/`, `WAV/`, `MIDI/`, `AVI/`):
+Commands (`DATA` = extracted disc tree containing `ABC.EXE`, `FRM/`, `WAV/`, `MIDI/`, `AVI/`; every
+`--data`/`DATA` may also be the CD image itself, `.iso` or raw `.mdf`/`.bin`):
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
@@ -35,6 +36,10 @@ DATA="$DATA" tests/run.sh
 
 ```bash
 ./build/abc-tool self-test "$DATA" && python3 tools/check_formats.py build/abc-tool "$DATA"
+```
+
+```bash
+./build/abc-sdl --data "$DATA" --view 3046/rzecz
 ```
 
 ```bash

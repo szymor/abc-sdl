@@ -21,6 +21,7 @@ add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wno-unused-parameter)
 # player and abc-tool.
 set(ABC_CORE_SOURCES
   src/util.c
+  src/discimage.c
   src/dfm.c
   src/ne.c
   src/bmp.c
@@ -35,6 +36,8 @@ endif()
 
 set(ABC_SOURCES
   src/main.c
+  src/settings.c
+  src/viewer.c
   src/audio.c
   src/scene.c
   src/modules.c

@@ -1,5 +1,6 @@
 /* abc-tool: headless inspection and self-test of the disc formats, built on
-   abc_core only (no SDL).  Its dumps are compared with the Python RE tools
+   abc_core only (no SDL).  DATA may be the extracted folder or the CD image
+   itself (.iso, .mdf, .bin).  Its dumps are compared with the Python RE tools
    by tools/check_formats.py.
 
      abc-tool dump-scene FILE.FRM      canonical DFM dump
@@ -11,7 +12,6 @@
      abc-tool self-test DATA           parse everything on the disc, then
                                        check that truncated copies fail
                                        cleanly */
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -365,16 +365,11 @@ static int truncation(const char *what, ParseFn fn, const unsigned char *d, size
 
 static char *find_dir(const char *root, const char *name)
 {
-    DIR *d = opendir(root);
-    if (!d)
-        return NULL;
-    char *out = NULL;
-    struct dirent *e;
-    while ((e = readdir(d)) && !out)
-        if (str_ieq(e->d_name, name))
-            out = path_join(root, e->d_name);
-    closedir(d);
-    return out;
+    char *p = resolve_asset(root, name);
+    if (path_is_dir(p))
+        return p;
+    free(p);
+    return NULL;
 }
 
 static int cmd_self_test(const char *root)
@@ -384,18 +379,19 @@ static int cmd_self_test(const char *root)
     int scenes = 0, records = 0, songs = 0, loose = 0;
 
     char *frm = find_dir(root, "FRM");
-    DIR *d = frm ? opendir(frm) : NULL;
-    if (!d) {
+    if (!frm) {
         fprintf(stderr, "%s: no FRM directory\n", root);
         return 1;
     }
-    struct dirent *e;
+    int nnames = 0;
+    char **names = dir_list(frm, &nnames);
     unsigned char *sample_frm = NULL;
     size_t sample_len = 0;
-    while ((e = readdir(d))) {
-        if (!str_iends(e->d_name, ".frm"))
+    for (int k = 0; k < nnames; k++) {
+        const char *fname = names[k];
+        if (!str_iends(fname, ".frm"))
             continue;
-        char *path = path_join(frm, e->d_name);
+        char *path = path_join(frm, fname);
         int n = 0;
         DfmComponent **recs = load_scene(path, &n);
         if (!recs) {
@@ -404,25 +400,26 @@ static int cmd_self_test(const char *root)
             scenes++;
             records += n;
             for (int i = 0; i < n; i++)
-                failures += walk_blobs(recs[i], e->d_name, tally_blob, &t) ? 1 : 0;
+                failures += walk_blobs(recs[i], fname, tally_blob, &t) ? 1 : 0;
             dfm_free(recs, n);
         }
-        if (str_ieq(e->d_name, "3047.FRM"))
+        if (str_ieq(fname, "3047.FRM"))
             sample_frm = read_file(path, &sample_len);
         free(path);
     }
-    closedir(d);
+    dir_list_free(names, nnames);
     free(frm);
 
     const char *dirs[2] = {"WAV", "MIDI"};
     for (int k = 0; k < 2; k++) {
         char *dir = find_dir(root, dirs[k]);
-        DIR *dd = dir ? opendir(dir) : NULL;
-        while (dd && (e = readdir(dd))) {
-            bool mid = k == 1 && str_iends(e->d_name, ".mid");
-            if (!mid && !(k == 0 && str_iends(e->d_name, ".wav")))
+        int nfiles = 0;
+        char **files = dir ? dir_list(dir, &nfiles) : NULL;
+        for (int f = 0; f < nfiles; f++) {
+            bool mid = k == 1 && str_iends(files[f], ".mid");
+            if (!mid && !(k == 0 && str_iends(files[f], ".wav")))
                 continue;
-            char *path = path_join(dir, e->d_name);
+            char *path = path_join(dir, files[f]);
             size_t len = 0;
             unsigned char *buf = read_file(path, &len);
             char err[256];
@@ -438,8 +435,7 @@ static int cmd_self_test(const char *root)
             free(buf);
             free(path);
         }
-        if (dd)
-            closedir(dd);
+        dir_list_free(files, nfiles);
         free(dir);
     }
 

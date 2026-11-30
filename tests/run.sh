@@ -3,6 +3,7 @@
 #
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 #   DATA=docs/abc-re/abc tests/run.sh
+#   DATA=... IMAGE=/path/to/ABC.mdf tests/run.sh   (also test the CD image)
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -35,6 +36,52 @@ else
     echo "   every scene, bitmap, WAV, MIDI and cursor parses; truncated copies fail cleanly"
     echo "   (Pillow not installed: DFM/BMP cross-check skipped)"
 fi
+
+echo "== data path: folder, image, remembered choice"
+# A wrong --data is refused; a remembered choice (settings.ini under the
+# SDL pref path, here a throw-away XDG_DATA_HOME) is used when nothing is
+# passed.
+printf 'scene 1001\nwait 50\ndump\n' > "$TMP/root.txt"
+if SDL_VIDEODRIVER=dummy "$BIN" --data "$TMP" --mute --script "$TMP/root.txt" > "$TMP/root.log" 2>&1; then
+    echo "a folder without the game was accepted" >&2
+    exit 1
+fi
+mkdir -p "$TMP/xdg/abc-sdl/abc-sdl"
+printf 'data=%s\n' "$DATA" > "$TMP/xdg/abc-sdl/abc-sdl/settings.ini"
+(cd "$TMP" && XDG_DATA_HOME="$TMP/xdg" SDL_VIDEODRIVER=dummy "$BIN" --mute \
+    --script "$TMP/root.txt" > "$TMP/root2.log" 2>&1)
+grep -q "scene=1001" "$TMP/root2.log"
+echo "   wrong --data refused; remembered data path used"
+if [ -n "${IMAGE:-}" ]; then
+    # The same scenes, music and clip straight from the CD image.
+    "$TOOL" self-test "$IMAGE" | grep -q "self-test: ok"
+    for id in 1001 2009 3046 11002 14016; do
+        SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --shot $id --out "$TMP/dir-$id.png" > /dev/null 2>&1
+        SDL_VIDEODRIVER=dummy "$BIN" --data "$IMAGE" --mute --shot $id --out "$TMP/img-$id.png" > /dev/null 2>&1
+        cmp -s "$TMP/dir-$id.png" "$TMP/img-$id.png"
+    done
+    printf 'scene 3016\nwait 200\nclick 427 400\nwait 400\ndump\n' > "$TMP/imgclip.txt"
+    ABC_DEBUG=1 SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy "$BIN" --data "$IMAGE" \
+        --script "$TMP/imgclip.txt" > "$TMP/imgclip.log" 2>&1
+    grep -q "scene=3016 .*video=1" "$TMP/imgclip.log"
+    grep -q "music track: .*|/MIDI/" "$TMP/imgclip.log"
+    echo "   CD image: self-test ok; scenes identical to the folder; clip and music play"
+else
+    echo "   (set IMAGE=/path/to/disc.mdf|.iso to test reading the CD image)"
+fi
+
+echo "== viewer"
+SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --view 3046/rzecz --out "$TMP/view.png" \
+    > "$TMP/view.log" 2>&1
+python3 - "$TMP/view.png" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+assert im.size == (640, 480)
+# The 211x143 IGLO picture fills the middle; the corners show the checkerboard.
+assert len(im.crop((220, 200, 420, 300)).getcolors(1 << 16)) > 8
+PY
+echo "   --view shows a named bitmap"
 
 echo "== MIDI music (OPL3 FM)"
 MIDIDIR=$(find "$DATA" -maxdepth 1 -iname midi -type d | head -n1)

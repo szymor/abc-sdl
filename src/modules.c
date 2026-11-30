@@ -64,11 +64,7 @@ const char *scene_word_title(int word)
 
 static bool file_exists(const char *path)
 {
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return false;
-    fclose(f);
-    return true;
+    return path_exists(path) && !path_is_dir(path);   /* also inside CD images */
 }
 
 static bool name_has(Comp *c, const char *needle)

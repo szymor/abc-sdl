@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "util.h"
+#include "discimage.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -108,8 +109,164 @@ char *xstrdup(const char *s)
     return p;
 }
 
+/* ---- paths inside CD images ----
+   "IMAGE|MEMBER" names MEMBER ('/'-separated, from the image root) inside
+   the CD image file IMAGE (src/discimage.c).  A content root may be an
+   image file itself ("…/ABC.mdf") or a folder inside one ("…/ABC.mdf|/ABC").
+   Opened images stay open, cached by file name. */
+
+#define MAX_IMAGES 4
+static struct {
+    char *path;
+    DiscImage *disc;
+} images[MAX_IMAGES];
+
+static bool is_regular_file(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static DiscImage *image_get(const char *image_path)
+{
+    for (int i = 0; i < MAX_IMAGES; i++)
+        if (images[i].path && strcmp(images[i].path, image_path) == 0)
+            return images[i].disc;
+    if (!is_regular_file(image_path))
+        return NULL;
+    char err[256];
+    DiscImage *d = disc_open(image_path, err, sizeof(err));
+    if (!d)
+        return NULL;
+    int slot = 0;
+    for (int i = 0; i < MAX_IMAGES; i++)
+        if (!images[i].path) {
+            slot = i;
+            break;
+        }
+    if (images[slot].path) {
+        disc_close(images[slot].disc);
+        free(images[slot].path);
+    }
+    images[slot].path = xstrdup(image_path);
+    images[slot].disc = d;
+    return d;
+}
+
+/* Split "IMAGE|MEMBER"; also accepts a bare image file (member = root).
+   Returns the image (and its file name in *image_out, to free) or NULL. */
+static DiscImage *image_split(const char *path, char **image_out, const char **member)
+{
+    const char *bar = strchr(path, '|');
+    char *image = bar ? xstrdup(path) : NULL;
+    if (bar)
+        image[bar - path] = 0;
+    else if (is_regular_file(path))
+        image = xstrdup(path);
+    else
+        return NULL;
+    DiscImage *d = image_get(image);
+    if (!d) {
+        free(image);
+        return NULL;
+    }
+    *image_out = image;
+    *member = bar ? bar + 1 : "";
+    return d;
+}
+
+bool path_is_image(const char *path)
+{
+    char *image = NULL;
+    const char *member;
+    DiscImage *d = image_split(path, &image, &member);
+    free(image);
+    return d != NULL;
+}
+
+bool path_is_dir(const char *path)
+{
+    char *image = NULL;
+    const char *member;
+    DiscImage *d = image_split(path, &image, &member);
+    if (d) {
+        bool dir = false;
+        bool ok = disc_exists(d, member, &dir) && dir;
+        free(image);
+        return ok;
+    }
+    struct stat st;
+    return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+typedef struct {
+    char **names;
+    int n, cap;
+} NameList;
+
+static void collect(const char *name, bool is_dir, void *ctx)
+{
+    (void)is_dir;
+    NameList *l = ctx;
+    if (l->n == l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 64;
+        l->names = xrealloc(l->names, (size_t)l->cap * sizeof(char *));
+    }
+    l->names[l->n++] = xstrdup(name);
+}
+
+static int cmp_str(const void *a, const void *b)
+{
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+char **dir_list(const char *path, int *count)
+{
+    NameList l = {0};
+    char *image = NULL;
+    const char *member;
+    DiscImage *d = image_split(path, &image, &member);
+    if (d) {
+        disc_list(d, member, collect, &l);
+        free(image);
+    } else {
+        DIR *dir = opendir(path);
+        if (dir) {
+            struct dirent *e;
+            while ((e = readdir(dir)))
+                if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+                    collect(e->d_name, false, &l);
+            closedir(dir);
+        }
+    }
+    if (l.n)
+        qsort(l.names, (size_t)l.n, sizeof(char *), cmp_str);
+    *count = l.n;
+    return l.names;
+}
+
+void dir_list_free(char **names, int count)
+{
+    for (int i = 0; i < count; i++)
+        free(names[i]);
+    free(names);
+}
+
 unsigned char *read_file(const char *path, size_t *len_out)
 {
+    if (strchr(path, '|')) {
+        char *image = NULL;
+        const char *member;
+        DiscImage *d = image_split(path, &image, &member);
+        if (!d)
+            return NULL;
+        size_t len = 0;
+        unsigned char *buf = disc_read(d, member, &len, NULL, 0);
+        free(image);
+        if (buf && len_out)
+            *len_out = len;
+        return buf;
+    }
     FILE *f = fopen(path, "rb");
     if (!f)
         return NULL;
@@ -190,9 +347,12 @@ char *str_lower(char *s)
 char *path_join(const char *root, const char *rel)
 {
     size_t a = strlen(root), b = strlen(rel);
-    char *out = xmalloc(a + b + 2);
+    char *out = xmalloc(a + b + 3);
     memcpy(out, root, a);
     size_t n = a;
+    /* A bare CD image file as root: continue inside it. */
+    if (!strchr(root, '|') && image_get(root))
+        out[n++] = '|';
     if (n && out[n - 1] != '/')
         out[n++] = '/';
     memcpy(out + n, rel, b + 1);
@@ -220,6 +380,27 @@ char *resolve_asset(const char *root, const char *win_path)
 {
     if (!win_path || !*win_path) {
         return xstrdup("");
+    }
+    {
+        char *image = NULL;
+        const char *base;
+        DiscImage *d = image_split(root, &image, &base);
+        if (d) {
+            /* Inside an image: join, then use the stored spelling. */
+            size_t n = strlen(base) + strlen(win_path) + 2;
+            char *member = xmalloc(n);
+            snprintf(member, n, "%s/%s", base, win_path);
+            for (char *p = member; *p; p++)
+                if (*p == '\\')
+                    *p = '/';
+            const char *canon = disc_canonical(d, member);
+            size_t m = strlen(image) + strlen(canon ? canon : member) + 2;
+            char *out = xmalloc(m);
+            snprintf(out, m, "%s|%s", image, canon ? canon : member);
+            free(member);
+            free(image);
+            return out;
+        }
     }
     /* Normalise separators and strip a leading separator/Drive. */
     char *clean = xstrdup(win_path);
@@ -256,6 +437,14 @@ char *resolve_asset(const char *root, const char *win_path)
 
 bool path_exists(const char *path)
 {
+    if (path && strchr(path, '|')) {
+        char *image = NULL;
+        const char *member;
+        DiscImage *d = image_split(path, &image, &member);
+        bool ok = d && disc_exists(d, member, NULL);
+        free(image);
+        return ok;
+    }
     struct stat st;
     return path && *path && stat(path, &st) == 0;
 }
