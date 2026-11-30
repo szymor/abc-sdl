@@ -97,7 +97,8 @@ Default start scene is `100` (splash). Options (`abc-sdl --help`):
 Playing:
 --data PATH       the disc image or folder (see above)
 --choose-data     open the file picker again and remember the new choice
---fullscreen      start fullscreen (F11 or Alt+Enter toggles)
+--fullscreen      start fullscreen (F11 or Alt+Enter toggles; F10 cycles
+                  scaling: fit, integer, smooth, remembered)
 --scale N         initial window size, N x 640x480 (default 2)
 --mute            no sound
 

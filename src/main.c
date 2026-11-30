@@ -272,6 +272,7 @@ static void usage(void)
          "                    choice ($ABC_DATA overrides), or a file picker on first run\n"
          "  --choose-data     open the file picker again and remember the new choice\n"
          "  --fullscreen      start fullscreen (F11 or Alt+Enter toggles)\n"
+         "                    F10 cycles scaling: fit, integer, smooth (remembered)\n"
          "  --scale N         initial window size, N x 640x480 (default 2)\n"
          "  --mute            no sound\n"
          "  --original        turn every port fix off (closest to the 1996 original);\n"
@@ -371,6 +372,33 @@ static bool parse_args(int argc, char **argv, Options *o)
     return true;
 }
 
+/* Port addition: how the 640x480 picture is scaled to the window
+   (PORTING_GUIDELINES §3 Display: offer integer and smooth scaling).
+   fit      largest size that fits, sharp pixels (the default)
+   integer  whole-number zoom only, even pixels, borders around
+   smooth   largest size that fits, filtered
+   Remembered as scaling= in settings.ini; F10 cycles. */
+typedef enum { SCALING_FIT, SCALING_INTEGER, SCALING_SMOOTH, SCALING_COUNT } Scaling;
+static const char *const kScalingName[SCALING_COUNT] = {"fit", "integer", "smooth"};
+static const char *const kScalingToast[SCALING_COUNT] = {
+    "SKALOWANIE: DOPASOWANE", "SKALOWANIE: CALKOWITE", "SKALOWANIE: GLADKIE"};
+static Scaling g_scaling = SCALING_FIT;
+
+static void apply_canvas_scaling(SDL_Texture *canvas)
+{
+    if (canvas)
+        SDL_SetTextureScaleMode(canvas, g_scaling == SCALING_SMOOTH ? SDL_SCALEMODE_LINEAR
+                                                                    : SDL_SCALEMODE_NEAREST);
+}
+
+static void load_scaling_setting(void)
+{
+    const char *v = settings_get("scaling");
+    for (int i = 0; v && i < SCALING_COUNT; i++)
+        if (strcmp(v, kScalingName[i]) == 0)
+            g_scaling = (Scaling)i;
+}
+
 static SDL_Rect fit_rect(SDL_Window *window)
 {
     int ww = ABC_W, wh = ABC_H;
@@ -380,6 +408,8 @@ static SDL_Rect fit_rect(SDL_Window *window)
         safe = (SDL_Rect){0, 0, ww, wh};
     }
     float scale = fminf((float)safe.w / ABC_W, (float)safe.h / ABC_H);
+    if (g_scaling == SCALING_INTEGER && scale >= 1.0f)
+        scale = floorf(scale);   /* smaller than 640x480: fall back to fit */
     int w = (int)(ABC_W * scale);
     int h = (int)(ABC_H * scale);
     SDL_Rect r = {safe.x + (safe.w - w) / 2, safe.y + (safe.h - h) / 2, w, h};
@@ -760,7 +790,8 @@ int main(int argc, char **argv)
         log_error("cannot create canvas: %s", SDL_GetError());
         return 1;
     }
-    SDL_SetTextureScaleMode(canvas, SDL_SCALEMODE_NEAREST);
+    load_scaling_setting();
+    apply_canvas_scaling(canvas);
 
     if (!data_root && platform_is_android() && platform_data_root_default())
         data_root = xstrdup(platform_data_root_default());   /* imported by the Java side */
@@ -897,8 +928,7 @@ int main(int argc, char **argv)
                     SDL_DestroyTexture(canvas);
                 canvas = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
                                            SDL_TEXTUREACCESS_TARGET, ABC_W, ABC_H);
-                if (canvas)
-                    SDL_SetTextureScaleMode(canvas, SDL_SCALEMODE_NEAREST);
+                apply_canvas_scaling(canvas);
                 if (scene) {
                     scene_free(scene);
                     scene = NULL;
@@ -1010,6 +1040,9 @@ int main(int argc, char **argv)
                 break;
             }
             case SDL_EVENT_KEY_DOWN:
+                /* Port additions (the original is mouse-only, docs/PLAN.md):
+                   ESC/Android back, F11 or Alt+Enter fullscreen, F10 scaling,
+                   F12 screenshot with a toast, arrows scroll the train. */
                 if (ev.key.key == SDLK_ESCAPE || ev.key.key == SDLK_AC_BACK) {
                     app_back(&scene, &scene_id, &hist_n, history, &running);
                 } else if (ev.key.key == SDLK_F11 ||
@@ -1018,6 +1051,12 @@ int main(int argc, char **argv)
                             (ev.key.mod & SDL_KMOD_ALT))) {
                     if (!ev.key.repeat)
                         toggle_fullscreen(window);
+                } else if (ev.key.key == SDLK_F10 && !ev.key.repeat) {
+                    /* Port addition: cycle the scaling mode, remembered. */
+                    g_scaling = (Scaling)((g_scaling + 1) % SCALING_COUNT);
+                    apply_canvas_scaling(canvas);
+                    settings_set("scaling", kScalingName[g_scaling]);
+                    scene_toast(scene, kScalingToast[g_scaling], 1500);
                 } else if (ev.key.key == SDLK_F12) {
                     scene_toast(scene, "ZAPISANO ZRZUT EKRANU", 1800);
                     scene->print_requested = true;

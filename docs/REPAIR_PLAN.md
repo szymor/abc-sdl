@@ -215,13 +215,17 @@ reference.
 
 ### R5 — Display and input fidelity
 
-*Status 2026-12-01: part 1 of 4 done (port-fix switches).* `src/fixes.c` lists 20 fixes with the
+*Status 2026-12-01: parts 1 and 2 of 4 done (port-fix switches; display decision and scaling).*
+Part 2: a palette survey settles RGBA over an indexed framebuffer (160 palettes on the disc; see
+PLAN.md "Display"); presentation offers fit, integer and smooth scaling, kept in `fit_rect` because
+it already respects the Android safe area, with mouse and touch mapped through the same rectangle;
+ESC/F11/F10/F12/toasts are marked as port additions in the code. `src/fixes.c` lists 20 fixes with the
 basis of each off-state; every fix's code path is gated; `--original` turns them all off (one,
 Zgadywanka 3 left-first, has no off-path yet and stays on, with a warning); `--list-fixes`,
 `fix.NAME=` in settings and `fix NAME on|off` in scripts. Tests: with `--original` the content
 anomalies return (ladybird clip, IGLO unreachable), finished games return, all 294 scenes render.
-Open: indexed framebuffer and presentation, cursors in the frame, touch mapping in the front end,
-marking ESC/F11/F12/toasts as port additions. (Fixes stay on by default: owner decision.)
+Open: cursors in the frame, touch mapping in the front end. (Fixes stay on by default: owner
+decision.)
 Decide indexed vs RGBA from a palette hash over all bitmaps (record the result). If one palette:
 own RLE8/8-bit DIB decoder (checked against Pillow) into an indexed 640×480 framebuffer, convert
 at presentation. Switch to `SDL_SetRenderLogicalPresentation` with integer and smooth options and

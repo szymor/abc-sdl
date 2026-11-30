@@ -15,6 +15,7 @@ alters these. The conformance review and repair steps R0–R9 are in
 | Licence | MIT for the port's code ([`LICENSE`](../LICENSE)). Game content belongs to its owners and is never in the repo or the packages. |
 | Addon | Only project-made files, each with author and licence. Disc-derived material is built from the user's disc at run time. |
 | Screenshots in docs | Allowed only as quotation in the RE docs (abc-re `docs/images/`): a few unscaled captures, each credited "© 1996 OPTIMUS NEXUS / „WiT & Luk”, quoted for analysis"; never in packages, tests or the addon (2026-11-30, amends guideline rule 2). |
+| Display | RGBA, not an indexed framebuffer (2026-12-01): the disc has 160 different 8-bit palettes, so per the guidelines each bitmap keeps its own. Within a scene, 289 of 294 scenes use one palette for every bitmap and 3014 of 3042 sprites share their background's; only scene 16013 has sprite colours (9) missing from its background palette, which a 256-colour display would map to the nearest palette entry and a 16/24-bit display shows as stored, as the port does. No RLE8 bitmap skips pixels. Scaling: fit (default), integer or smooth (`scaling=` in settings.ini, F10). |
 | Music | OPL3 FM emulation (what most period Sound Blaster users heard): ymfm (BSD-3) with the Freedoom GENMIDI bank (BSD-3), chosen 2026-11-30. |
 
 ## Milestones
@@ -79,7 +80,7 @@ grid; transparency (silhouette masks, border-connected black and magenta keys, p
 crayon toolbar animation; TELEFON static frame swap; letter-playground hover patch; maze collision
 orientation; layout of `alClient` backgrounds at 640×480; word-screen hover overlays.
 
-**Port additions (marked, may stay on):** ESC back/quit; F11 or Alt+Enter fullscreen; F12
+**Port additions (marked, may stay on):** ESC back/quit; F11 or Alt+Enter fullscreen; F10 scaling mode; F12
 screenshot; mouse wheel and arrow keys scroll the train; PNG export with toast messages; all touch
 controls; the addon fallback directory; the IGLO photo built from the CC BY photo in `addon/IGLO/`
 and the disc's TV border (`src/recipes.c`).
