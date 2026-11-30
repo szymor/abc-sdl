@@ -23,6 +23,31 @@ fi
 echo "== data validation"
 "$BIN" --data "$DATA" --validate
 
+echo "== MIDI music (OPL3 FM)"
+MIDIDIR=$(find "$DATA" -maxdepth 1 -iname midi -type d | head -n1)
+n=0
+for f in "$MIDIDIR"/*.[Mm][Ii][Dd]; do
+    "$BIN" --midi-dump "$f" > "$TMP/mididump.txt"
+    [ "$(grep -vc '^#' "$TMP/mididump.txt")" -gt 100 ]
+    n=$((n + 1))
+done
+[ "$n" -eq 16 ]
+"$BIN" --midi-render "$MIDIDIR/LIT2.MID" --out "$TMP/lit2.wav" > /dev/null 2>&1
+python3 - "$TMP/lit2.wav" <<'PY'
+import array, sys, wave
+w = wave.open(sys.argv[1])
+assert w.getframerate() == 49716 and w.getnchannels() == 2
+a = array.array("h", w.readframes(w.getnframes()))
+peak = max(abs(x) for x in a)
+assert 2000 < peak < 32767, peak   # audible, not clipped
+PY
+if python3 -c 'import mido' 2>/dev/null; then
+    python3 "$ROOT/tools/midi_dump.py" --compare "$BIN" "$MIDIDIR" > "$TMP/midicmp.txt"
+    echo "   all 16 MIDI files parse; event streams match mido; FM render is audible"
+else
+    echo "   all 16 MIDI files parse; FM render is audible (mido not installed: stream check skipped)"
+fi
+
 echo "== load and render every scene"
 ls "$DATA/FRM" | sed 's/\.FRM$//' | sort -n |
     awk '{print "scene "$1"\nrender\ndump"}' > "$TMP/all.txt"
@@ -161,7 +186,7 @@ if ABC_DEBUG=1 SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy "$BIN" \
    [ "$(grep -c "audio cue" "$TMP/help.log")" -ge 3 ]; then
     echo "   entry cue, pencil hover hint and HELP cue are exclusive"
 else
-    echo "   audio test skipped (no audio device/soundfont)" >&2
+    echo "   audio test skipped (no audio device)" >&2
 fi
 
 echo "== reset explains the rules"

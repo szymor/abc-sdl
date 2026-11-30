@@ -1,7 +1,10 @@
 #define _GNU_SOURCE
 #include "audio.h"
 #include "dfm.h"
+#include "fmsynth.h"
 #include "font.h"
+#include "midi.h"
+#include "opl.h"
 #include "platform/platform.h"
 #include "scene.h"
 #include "util.h"
@@ -38,6 +41,8 @@ typedef struct {
     int shot_id;
     const char *shot_out;
     const char *script;
+    const char *midi_dump;
+    const char *midi_render;
 } Options;
 
 static bool dir_exists(const char *path)
@@ -171,6 +176,8 @@ static void usage(void)
          "  --shot ID         render scene ID to PNG and exit\n"
          "  --out FILE        output file for --shot\n"
          "  --script FILE     replay a click script (move/click/down/up/wait/shot)\n"
+         "  --midi-dump FILE  print the merged event list of a MIDI file, then exit\n"
+         "  --midi-render FILE  render a MIDI file with the FM synth to --out (WAV)\n"
          "  --help            this text\n");
 }
 
@@ -204,6 +211,10 @@ static bool parse_args(int argc, char **argv, Options *o)
             o->shot_out = argv[++i];
         } else if (strcmp(a, "--script") == 0 && i + 1 < argc) {
             o->script = argv[++i];
+        } else if (strcmp(a, "--midi-dump") == 0 && i + 1 < argc) {
+            o->midi_dump = argv[++i];
+        } else if (strcmp(a, "--midi-render") == 0 && i + 1 < argc) {
+            o->midi_render = argv[++i];
         } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
             usage();
             exit(0);
@@ -215,6 +226,87 @@ static bool parse_args(int argc, char **argv, Options *o)
     }
     o->data_root = pick_data_root(o->data_root);
     return true;
+}
+
+/* --midi-dump: one line per channel event, "<tick> <time_us> <status> <d1> <d2>"
+   in hex for the bytes, for comparison with tools/midi_dump.py. */
+static int midi_dump(const char *path)
+{
+    MidiSong song;
+    char err[256];
+    if (!midi_load_file(path, &song, err, sizeof(err))) {
+        log_error("%s: %s", path, err);
+        return 1;
+    }
+    printf("# format %d tracks %d division %d length_us %llu events %d\n", song.format,
+           song.tracks, song.division, (unsigned long long)song.length_us, song.count);
+    for (int i = 0; i < song.count; i++) {
+        const MidiEvent *e = &song.events[i];
+        printf("%u %llu %02X %02X %02X\n", e->tick, (unsigned long long)e->time_us,
+               e->status, e->data1, e->data2);
+    }
+    midi_free(&song);
+    return 0;
+}
+
+static void put_le(unsigned char *p, uint32_t v, int n)
+{
+    for (int i = 0; i < n; i++)
+        p[i] = (unsigned char)(v >> (8 * i));
+}
+
+/* --midi-render: the whole song plus a 2 s tail, 16-bit stereo WAV at the
+   OPL rate. */
+static int midi_render(const char *path, const char *out)
+{
+    if (!out) {
+        log_error("--midi-render needs --out FILE.wav");
+        return 1;
+    }
+    MidiSong song;
+    char err[256];
+    if (!midi_load_file(path, &song, err, sizeof(err))) {
+        log_error("%s: %s", path, err);
+        return 1;
+    }
+    FmSynth *fm = fmsynth_create(NULL, 0);
+    if (!fm) {
+        midi_free(&song);
+        return 1;
+    }
+    uint64_t frames = (song.length_us + 2000000) * OPL_RATE / 1000000;
+    fmsynth_play(fm, &song);
+    size_t bytes = (size_t)frames * 4;
+    unsigned char *wav = xmalloc(bytes + 44);
+    memcpy(wav, "RIFF", 4);
+    put_le(wav + 4, (uint32_t)(bytes + 36), 4);
+    memcpy(wav + 8, "WAVEfmt ", 8);
+    put_le(wav + 16, 16, 4);
+    put_le(wav + 20, 1, 2);
+    put_le(wav + 22, 2, 2);
+    put_le(wav + 24, OPL_RATE, 4);
+    put_le(wav + 28, OPL_RATE * 4, 4);
+    put_le(wav + 32, 4, 2);
+    put_le(wav + 34, 16, 2);
+    memcpy(wav + 36, "data", 4);
+    put_le(wav + 40, (uint32_t)bytes, 4);
+    int16_t *pcm = (int16_t *)(void *)(wav + 44);
+    for (uint64_t done = 0; done < frames;) {
+        int n = (int)(frames - done > 4096 ? 4096 : frames - done);
+        int16_t buf[4096 * 2];
+        fmsynth_render(fm, buf, n);
+        for (int i = 0; i < 2 * n; i++) {
+            uint16_t u = (uint16_t)buf[i];
+            ((unsigned char *)pcm)[2 * (2 * done + i)] = (unsigned char)(u & 0xFF);
+            ((unsigned char *)pcm)[2 * (2 * done + i) + 1] = (unsigned char)(u >> 8);
+        }
+        done += (uint64_t)n;
+    }
+    fmsynth_destroy(fm);
+    int rc = write_file(out, wav, bytes + 44) == 0 ? 0 : 1;
+    free(wav);
+    log_info("wrote %s (%.1f s)", out, (double)frames / OPL_RATE);
+    return rc;
 }
 
 static int validate(const char *data_root)
@@ -568,6 +660,10 @@ int main(int argc, char **argv)
 
     if (opt.validate)
         return validate(opt.data_root);
+    if (opt.midi_dump)
+        return midi_dump(opt.midi_dump);
+    if (opt.midi_render)
+        return midi_render(opt.midi_render, opt.shot_out);
 
     if (platform_is_android()) {
         /* Touch arrives through SDL_EVENT_FINGER_*; disable synthetic mouse

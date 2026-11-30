@@ -163,6 +163,26 @@ commands. Fix stale README milestones.
 *Check:* `git ls-files` contains no media derived from the disc; a release archive contains none.
 
 ### R2 — Music without renders (depends on D3, D6)
+
+*Status 2026-11-30: done.*
+- *Emulator: ymfm (BSD-3) YMF262, vendored unmodified in `third_party/ymfm/` behind a C wrapper
+  (`src/opl.cpp`); the build gains C++17 for those files only.*
+- *Instruments: Freedoom GENMIDI (BSD-3), 128 GM + 47 percussion OPL patches, compiled in as
+  `src/genmidi_freedoom.h` by `tools/make_genmidi.py`, which reads Freedoom's table and SBI files as
+  data (no Freedoom code is run). No Windows 3.x FM driver bank with clear provenance exists.*
+- *`src/midi.c` reads the files (bounds-checked, fails with a message), `src/fmsynth.c` plays GM on
+  the OPL3 (18 two-op channels, oldest-voice stealing, CC7/10/11, pitch bend, OPL3 L/R panning),
+  one sequencer on all platforms. FluidSynth, the SoundFont search and the OGG file mode are gone.
+  Android has music again.*
+- *Correction to this step: the 16 disc files are plain General MIDI (notes on channels 1–9 only,
+  no channel 10, no MPC base-level channels 13–16), so they are played as GM with no channel filter.*
+- *Check done: `tools/midi_dump.py --compare` against `mido` matches all 16 files (ticks, bytes,
+  times within 1 µs); `tests/run.sh` parses all 16, checks an offline render is audible and not
+  clipped, and runs the `mido` comparison when `mido` is installed.*
+- *Still open: the playlist rule is the port's (random next track, no immediate repeat); tracing
+  `TRandomMediaPlayer` moves to R3. Volume/velocity use the usual 40·log10 GM curve, not a traced
+  driver curve. Music level (`MUSIC_GAIN` in `src/audio.c`) needs a listening check.*
+
 D6 is OPL3 FM. Vendor an OPL3 emulator as source behind a small synth interface (note on/off,
 controller, program, render N frames). ymfm (BSD-3) is the light choice; libADLMIDI on Nuked-OPL3
 (LGPL) has ready GM banks but is LGPL and heavier. Write one MIDI sequencer in the port, the same on

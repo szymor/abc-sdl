@@ -5,9 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef HAVE_FLUIDSYNTH
-#include <fluidsynth.h>
-#endif
+#include "fmsynth.h"
+#include "midi.h"
+#include "opl.h"
 
 bool audio_enabled = false;
 
@@ -27,14 +27,6 @@ static int cache_count = 0, cache_cap = 0;
 
 static char *music_sig = NULL;
 static bool music_paused = false;
-static MIX_Track *music_file_track = NULL;
-static bool music_file_mode = false;
-static bool music_file_started = false;
-static int music_file_volume = 55;
-
-static bool music_file_start_index(int idx);
-static void music_file_stop(void);
-static void music_file_start_next(void);
 #define MUSIC_MAX_TRACKS 16
 static char *music_paths[MUSIC_MAX_TRACKS];
 static int music_count = 0;
@@ -53,123 +45,81 @@ static int music_next_index(void)
     return idx;
 }
 
-#ifdef HAVE_FLUIDSYNTH
-static int music_pause_tick = 0;
-static fluid_settings_t *fs_settings = NULL;
-static fluid_synth_t *fs_synth = NULL;
-static fluid_player_t *fs_player = NULL;
-static SDL_AudioStream *fs_stream = NULL;
-static int16_t *fs_buf = NULL;
-static int fs_buf_frames = 0;
-static bool fs_ok = false;
+/* MIDI music: the disc's .MID files played through the vendored OPL3
+   emulator (src/fmsynth.c, src/opl.cpp) on all platforms.  The synth renders
+   into its own SDL audio stream at the chip's native rate; SDL resamples it
+   for the device.  The stream callback runs on SDL's audio thread with the
+   stream locked, so the main thread locks the stream around every synth
+   call. */
+#define MUSIC_GAIN 0.6f
+static FmSynth *fm = NULL;
+static SDL_AudioStream *fm_stream = NULL;
+static int16_t fm_buf[2048 * 2];
 
 static void synth_callback(void *userdata, SDL_AudioStream *stream, int additional, int total)
 {
     (void)userdata;
     (void)total;
-    if (!fs_ok || !fs_synth || additional <= 0)
+    if (!fm || music_paused)
         return;
     int frames = additional / (2 * (int)sizeof(int16_t));
-    if (frames <= 0)
-        return;
-    if (frames > fs_buf_frames)
-        frames = fs_buf_frames;
-    fluid_synth_write_s16(fs_synth, frames, fs_buf, 0, 2, fs_buf, 1, 2);
-    SDL_PutAudioStreamData(stream, fs_buf, frames * 2 * (int)sizeof(int16_t));
-}
-
-static const char *pick_soundfont(void)
-{
-    static char envbuf[1024];
-    const char *env = getenv("ABC_SOUNDFONT");
-    if (env && *env)
-        return env;
-    static const char *candidates[] = {
-        "/usr/share/soundfonts/FluidR3_GM.sf2",
-        "/usr/share/soundfonts/SC-55.SoundFont.v1.2b.sf2",
-        "/usr/share/soundfonts/freepats-general-midi.sf2",
-        "/usr/share/soundfonts/FluidR3_GS.sf2",
-        "/usr/share/soundfonts/Roland_SC-88.sf2",
-        NULL
-    };
-    for (int i = 0; candidates[i]; i++) {
-        FILE *f = fopen(candidates[i], "rb");
-        if (f) {
-            fclose(f);
-            snprintf(envbuf, sizeof(envbuf), "%s", candidates[i]);
-            return envbuf;
-        }
+    while (frames > 0) {
+        int n = frames > 2048 ? 2048 : frames;
+        fmsynth_render(fm, fm_buf, n);
+        SDL_PutAudioStreamData(stream, fm_buf, n * 2 * (int)sizeof(int16_t));
+        frames -= n;
     }
-    return NULL;
 }
 
 static bool synth_init(void)
 {
-    fluid_set_log_function(FLUID_WARN, NULL, NULL);
-    fluid_set_log_function(FLUID_INFO, NULL, NULL);
-    fluid_set_log_function(FLUID_DBG, NULL, NULL);
-    const char *sf = pick_soundfont();
-    if (!sf) {
-        log_warn("no soundfont found; MIDI music disabled (set ABC_SOUNDFONT)");
+    fm = fmsynth_create(NULL, 0);
+    if (!fm)
+        return false;
+    SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, OPL_RATE};
+    fm_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, synth_callback, NULL);
+    if (!fm_stream) {
+        log_warn("cannot open music audio stream: %s", SDL_GetError());
+        fmsynth_destroy(fm);
+        fm = NULL;
         return false;
     }
-    fs_settings = new_fluid_settings();
-    if (!fs_settings)
-        return false;
-    fluid_settings_setnum(fs_settings, "synth.sample-rate", 44100.0);
-    fluid_settings_setnum(fs_settings, "synth.gain", 0.5);
-    fluid_settings_setint(fs_settings, "synth.verbose", 0);
-    fs_synth = new_fluid_synth(fs_settings);
-    if (!fs_synth)
-        return false;
-    if (fluid_synth_sfload(fs_synth, sf, 1) < 0) {
-        log_warn("could not load soundfont %s", sf);
-        delete_fluid_synth(fs_synth);
-        fs_synth = NULL;
-        return false;
-    }
-    fs_buf_frames = 8192;
-    fs_buf = xmalloc((size_t)fs_buf_frames * 2 * sizeof(int16_t));
-    SDL_AudioSpec spec;
-    spec.format = SDL_AUDIO_S16;
-    spec.channels = 2;
-    spec.freq = 44100;
-    fs_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, synth_callback, NULL);
-    if (!fs_stream) {
-        log_warn("cannot open synth audio stream: %s", SDL_GetError());
-        return false;
-    }
-    SDL_ResumeAudioStreamDevice(fs_stream);
-    fs_ok = true;
-    log_info("MIDI music enabled (soundfont: %s)", sf);
+    SDL_SetAudioStreamGain(fm_stream, MUSIC_GAIN);
+    SDL_ResumeAudioStreamDevice(fm_stream);
+    log_info("MIDI music enabled (OPL3 FM, Freedoom GENMIDI instruments)");
     return true;
+}
+
+static void synth_shutdown(void)
+{
+    if (fm_stream) {
+        SDL_DestroyAudioStream(fm_stream);
+        fm_stream = NULL;
+    }
+    fmsynth_destroy(fm);
+    fm = NULL;
+}
+
+/* Drop audio already rendered but not yet played. */
+static void synth_flush(void)
+{
+    if (fm_stream)
+        SDL_ClearAudioStream(fm_stream);
 }
 
 static bool music_start_index(int idx)
 {
-    if (!fs_ok || !fs_synth || idx < 0 || idx >= music_count)
+    if (!fm || idx < 0 || idx >= music_count)
         return false;
-    if (fs_player) {
-        fluid_player_stop(fs_player);
-        delete_fluid_player(fs_player);
-        fs_player = NULL;
-    }
-    fs_player = new_fluid_player(fs_synth);
-    if (!fs_player)
-        return false;
-    if (fluid_player_add(fs_player, music_paths[idx]) != FLUID_OK) {
-        delete_fluid_player(fs_player);
-        fs_player = NULL;
+    MidiSong song;
+    char err[256];
+    if (!midi_load_file(music_paths[idx], &song, err, sizeof(err))) {
+        log_warn("music: %s: %s", music_paths[idx], err);
         return false;
     }
-    /* One file per player.  audio_tick() picks the next random track when
-       this one finishes. */
-    fluid_player_set_loop(fs_player, 0);
-    if (fluid_player_play(fs_player) != FLUID_OK) {
-        delete_fluid_player(fs_player);
-        fs_player = NULL;
-        return false;
-    }
+    SDL_LockAudioStream(fm_stream);
+    fmsynth_play(fm, &song);
+    SDL_UnlockAudioStream(fm_stream);
     music_current = idx;
     if (getenv("ABC_DEBUG"))
         log_info("music track: %s", music_paths[idx]);
@@ -182,31 +132,6 @@ static void music_start_next(void)
     if (idx >= 0)
         music_start_index(idx);
 }
-
-static void synth_shutdown(void)
-{
-    fs_ok = false;
-    if (fs_player) {
-        fluid_player_stop(fs_player);
-        delete_fluid_player(fs_player);
-        fs_player = NULL;
-    }
-    if (fs_stream) {
-        SDL_DestroyAudioStream(fs_stream);
-        fs_stream = NULL;
-    }
-    if (fs_synth) {
-        delete_fluid_synth(fs_synth);
-        fs_synth = NULL;
-    }
-    if (fs_settings) {
-        delete_fluid_settings(fs_settings);
-        fs_settings = NULL;
-    }
-    free(fs_buf);
-    fs_buf = NULL;
-}
-#endif
 
 bool audio_init(void)
 {
@@ -226,23 +151,16 @@ bool audio_init(void)
     }
     for (int i = 0; i < AUDIO_TRACKS; i++)
         tracks[i] = MIX_CreateTrack(mixer);
-    music_file_track = MIX_CreateTrack(mixer);
-    if (music_file_track)
-        MIX_SetTrackGain(music_file_track, 0.55f);
     audio_enabled = true;
     srand((unsigned)SDL_GetTicks());
-#ifdef HAVE_FLUIDSYNTH
     synth_init();
-#endif
     return true;
 }
 
 void audio_shutdown(void)
 {
     audio_music_stop();
-#ifdef HAVE_FLUIDSYNTH
     synth_shutdown();
-#endif
     for (int i = 0; i < cache_count; i++) {
         free(cache[i].path);
         if (cache[i].audio)
@@ -255,9 +173,6 @@ void audio_shutdown(void)
         for (int i = 0; i < AUDIO_TRACKS; i++)
             if (tracks[i])
                 MIX_DestroyTrack(tracks[i]);
-        if (music_file_track)
-            MIX_DestroyTrack(music_file_track);
-        music_file_track = NULL;
         MIX_DestroyMixer(mixer);
         mixer = NULL;
     }
@@ -432,34 +347,23 @@ void audio_stop_all(void)
 
 void audio_tick(void)
 {
-    if (music_file_mode) {
-        if (music_file_started && !music_paused && !video_active && music_file_track &&
-            MIX_GetTrackRemaining(music_file_track) <= 0) {
-            music_file_start_next();
-        }
+    if (!fm || music_paused || video_active || music_count <= 0)
         return;
-    }
-#ifdef HAVE_FLUIDSYNTH
-    if (music_paused || video_active || music_count <= 0 || !fs_player)
-        return;
-    if (fluid_player_get_status(fs_player) == FLUID_PLAYER_DONE)
+    SDL_LockAudioStream(fm_stream);
+    bool playing = fmsynth_playing(fm);
+    SDL_UnlockAudioStream(fm_stream);
+    if (!playing)
         music_start_next();
-#endif
 }
 
 void audio_music_stop(void)
 {
-    if (music_file_mode) {
-        music_file_stop();
-        music_file_mode = false;
+    if (fm) {
+        SDL_LockAudioStream(fm_stream);
+        fmsynth_stop(fm);
+        SDL_UnlockAudioStream(fm_stream);
+        synth_flush();
     }
-#ifdef HAVE_FLUIDSYNTH
-    if (fs_player) {
-        fluid_player_stop(fs_player);
-        delete_fluid_player(fs_player);
-        fs_player = NULL;
-    }
-#endif
     music_paused = false;
     music_current = -1;
     music_count = 0;
@@ -473,116 +377,36 @@ void audio_music_stop(void)
 
 void audio_music_pause(void)
 {
-    if (music_file_mode) {
-        if (music_file_started && !music_paused) {
-            MIX_PauseTrack(music_file_track);
-            music_paused = true;
-            log_info("music paused (file)");
-        }
+    if (!fm || music_paused || music_count <= 0)
         return;
-    }
-#ifdef HAVE_FLUIDSYNTH
-    if (!fs_player || music_paused)
-        return;
-    int tick = fluid_player_get_current_tick(fs_player);
-    music_pause_tick = tick > 0 ? tick : 0;
+    /* The song keeps its position; held notes are released and audio not
+       yet played is dropped, so the pause is immediate. */
+    SDL_LockAudioStream(fm_stream);
     music_paused = true;
-    fluid_player_stop(fs_player);
-    if (fs_synth)
-        fluid_synth_all_sounds_off(fs_synth, -1);
-    if (fs_stream) {
-        SDL_LockAudioStream(fs_stream);
-        SDL_ClearAudioStream(fs_stream);
-        SDL_UnlockAudioStream(fs_stream);
-    }
-    log_info("music paused at tick %d", music_pause_tick);
-#endif
+    fmsynth_all_notes_off(fm);
+    SDL_UnlockAudioStream(fm_stream);
+    synth_flush();
+    log_info("music paused");
 }
 
 bool audio_music_resume(void)
 {
     if (video_active)
         return false;
-    if (music_file_mode) {
-        if (!music_paused || !music_file_started) {
-            music_paused = false;
-            return false;
-        }
-        MIX_ResumeTrack(music_file_track);
-        music_paused = false;
-        log_info("music resumed (file)");
-        return true;
-    }
-#ifdef HAVE_FLUIDSYNTH
-    if (!music_paused || !fs_player) {
+    if (!fm || !music_paused) {
         music_paused = false;
         return false;
     }
-    if (fs_synth)
-        fluid_synth_all_sounds_off(fs_synth, -1);
-    if (fs_stream) {
-        SDL_LockAudioStream(fs_stream);
-        SDL_ClearAudioStream(fs_stream);
-        SDL_UnlockAudioStream(fs_stream);
-    }
-    fluid_player_seek(fs_player, music_pause_tick);
-    int ret = fluid_player_play(fs_player);
+    SDL_LockAudioStream(fm_stream);
     music_paused = false;
-    if (ret != FLUID_OK)
-        return false;
-    log_info("music resumed at tick %d", music_pause_tick);
+    SDL_UnlockAudioStream(fm_stream);
+    log_info("music resumed");
     return true;
-#else
-    return false;
-#endif
 }
 
 const char *audio_music_signature(void)
 {
     return music_sig;
-}
-
-static bool music_path_is_file(const char *path)
-{
-    return path && (str_iends(path, ".ogg") || str_iends(path, ".wav") ||
-                    str_iends(path, ".mp3") || str_iends(path, ".flac"));
-}
-
-static bool music_file_start_index(int idx)
-{
-    if (!audio_enabled || !music_file_track || idx < 0 || idx >= music_count)
-        return false;
-    if (music_file_started)
-        MIX_StopTrack(music_file_track, 0);
-    MIX_Audio *audio = audio_load_file(music_paths[idx]);
-    if (!audio)
-        return false;
-    if (!MIX_SetTrackAudio(music_file_track, audio))
-        return false;
-    MIX_SetTrackGain(music_file_track, (float)music_file_volume / 100.0f);
-    if (!MIX_PlayTrack(music_file_track, 0))
-        return false;
-    music_current = idx;
-    music_file_started = true;
-    log_info("music track: %s", music_paths[idx]);
-    return true;
-}
-
-static void music_file_stop(void)
-{
-    if (music_file_track) {
-        if (music_file_started)
-            MIX_StopTrack(music_file_track, 0);
-        MIX_SetTrackAudio(music_file_track, NULL);
-    }
-    music_file_started = false;
-}
-
-static void music_file_start_next(void)
-{
-    int idx = music_next_index();
-    if (idx >= 0)
-        music_file_start_index(idx);
 }
 
 void audio_music_play(const char *const *paths, int count, bool random_loop, const char *signature)
@@ -596,29 +420,14 @@ void audio_music_play(const char *const *paths, int count, bool random_loop, con
             audio_music_resume();
         return;
     }
-    bool file_mode = music_path_is_file(paths[0]);
-#ifdef HAVE_FLUIDSYNTH
-    if (!fs_ok) {
+    if (fm) {
+        SDL_LockAudioStream(fm_stream);
+        fmsynth_stop(fm);
         music_paused = false;
-        free(music_sig);
-        music_sig = signature ? xstrdup(signature) : NULL;
-        return;
-    }
-    if (fs_player) {
-        fluid_player_stop(fs_player);
-        delete_fluid_player(fs_player);
-        fs_player = NULL;
+        SDL_UnlockAudioStream(fm_stream);
+        synth_flush();
     }
     music_paused = false;
-    /* Kill residual notes and buffered audio from the previous playlist. */
-    fluid_synth_all_sounds_off(fs_synth, -1);
-    if (fs_stream) {
-        SDL_LockAudioStream(fs_stream);
-        SDL_ClearAudioStream(fs_stream);
-        SDL_UnlockAudioStream(fs_stream);
-    }
-#endif
-
     for (int i = 0; i < MUSIC_MAX_TRACKS; i++) {
         free(music_paths[i]);
         music_paths[i] = NULL;
@@ -630,22 +439,8 @@ void audio_music_play(const char *const *paths, int count, bool random_loop, con
     music_random_loop = random_loop;
     free(music_sig);
     music_sig = signature ? xstrdup(signature) : NULL;
-
-    if (file_mode) {
-        music_file_mode = true;
-        music_file_started = false;
-        music_paused = false;
-        int idx = music_next_index();
-        if (idx < 0 || !music_file_start_index(idx)) {
-            log_warn("music: no playable file track for %s", signature ? signature : "?");
-            return;
-        }
-        log_info("music: %s (file, random=%d, %d tracks)", signature ? signature : "?",
-                 (int)random_loop, music_count);
+    if (!fm)
         return;
-    }
-#ifdef HAVE_FLUIDSYNTH
-    music_file_mode = false;
     int idx = music_next_index();
     if (idx < 0 || !music_start_index(idx)) {
         log_warn("music: no playable MIDI track for %s", signature ? signature : "?");
@@ -653,7 +448,4 @@ void audio_music_play(const char *const *paths, int count, bool random_loop, con
     }
     log_info("music: %s (random=%d, %d tracks)", signature ? signature : "?",
              (int)random_loop, music_count);
-#else
-    (void)random_loop;
-#endif
 }

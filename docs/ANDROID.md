@@ -134,11 +134,11 @@ Useful scene IDs: `1001` train, `2001` letter A, `3016` CYMBALKI word,
 
 ## MIDI music
 
-Android currently has no background music.  Desktop plays the disc's `.MID`
-files through FluidSynth; that is being replaced by a vendored OPL3 FM
-synthesizer that will run on every platform (see `docs/REPAIR_PLAN.md`, R2).
-Pre-rendered OGGs are no longer used: they are derivatives of the original
-music.  Speech and SFX work as before.
+Android plays the disc's `.MID` files with the same built-in OPL3 FM synth as
+the desktop builds (ymfm emulator and Freedoom GENMIDI instruments, compiled
+into `libmain.so`; no SoundFont or extra download).  Pre-rendered OGGs are no
+longer used: they were derivatives of the original music.  The licence
+notices of the bundled code are packed into the APK under `assets/licenses/`.
 
 ## UI and touch controls
 

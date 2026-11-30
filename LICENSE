@@ -29,6 +29,11 @@ sounds, music, films, scene data and the original executable) are
 or in any build made from it.  The port reads them from the user's own disc
 at run time.
 
+Bundled third-party code and data keep their own licences: the ymfm OPL3
+emulator (third_party/ymfm/, BSD 3-Clause, Aaron Giles) and the Freedoom
+GENMIDI instrument bank (src/genmidi_freedoom.h, BSD 3-Clause, Contributors
+to the Freedoom project); see third_party/LICENSES.md.
+
 addon/IGLO/igloo.bmp is a scaled copy of "Un igloo ma non siamo in alaska
 ma nei pressi della Pala di Santa" by Maurizio Ceol, licensed under
 CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/); see

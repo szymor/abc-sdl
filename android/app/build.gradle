@@ -78,7 +78,15 @@ tasks.register('syncAddonAssets', Copy) {
     exclude 'README.md'
 }
 
-tasks.named('preBuild').configure { dependsOn 'syncAddonAssets' }
+// Licence notices travel inside the APK (assets/licenses/): MIT for the port,
+// BSD for the bundled ymfm emulator and Freedoom instrument bank.
+tasks.register('syncLicenseAssets', Copy) {
+    from(file('../../LICENSE')) { rename { 'LICENSE.txt' } }
+    from(file('../../third_party/LICENSES.md')) { rename { 'THIRD-PARTY-LICENSES.md' } }
+    into layout.buildDirectory.dir('generated/addon-assets/licenses')
+}
+
+tasks.named('preBuild').configure { dependsOn 'syncAddonAssets', 'syncLicenseAssets' }
 
 dependencies {
     implementation files('libs/SDL3-3.4.18.aar')

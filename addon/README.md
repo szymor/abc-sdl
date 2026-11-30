@@ -17,7 +17,7 @@ user's disc at run time instead.
 
 | File | Why removed | Replacement |
 |---|---|---|
-| `MIDI/*.ogg` | FluidSynth renders of the original MIDI music | Disc `.MID` files; vendored OPL3 synth planned (REPAIR_PLAN R2) |
+| `MIDI/*.ogg` | FluidSynth renders of the original MIDI music | Disc `.MID` files played by the built-in OPL3 FM synth (REPAIR_PLAN R2) |
 | `WAV/46H.WAV` | Byte-identical copy of `_WaveAbnormal` of `rzecz` in `FRM/3046.FRM` | Read from the user's `3046.FRM` at run time |
 | `OVR/2009_IGLO_hover.bmp` | The 3046 `rzecz` hover picture scaled and pasted over the 2009 background in GIMP | The same steps run on the user's disc by `build_iglo_hover` in `src/scene.c` |
 | `AVI/46_2.AVI` | Commons photo composited into a frame taken from a disc film | `IGLO/igloo.bmp` (photo only) plus the disc border, combined at run time by `src/recipes.c` |

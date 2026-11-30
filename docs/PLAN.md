@@ -14,20 +14,20 @@ alters these. The conformance review and repair steps R0–R9 are in
 | Stack | C17, SDL3, SDL3_mixer, FFmpeg (AVI), a vendored OPL3 emulator. FluidSynth is removed. SDL3_image goes if the minimum SDL3 can save PNGs. |
 | Licence | MIT for the port's code ([`LICENSE`](../LICENSE)). Game content belongs to its owners and is never in the repo or the packages. |
 | Addon | Only project-made files, each with author and licence. Disc-derived material is built from the user's disc at run time. |
-| Music | OPL3 FM emulation (what most period Sound Blaster users heard). |
+| Music | OPL3 FM emulation (what most period Sound Blaster users heard): ymfm (BSD-3) with the Freedoom GENMIDI bank (BSD-3), chosen 2026-11-30. |
 
 ## Milestones
 
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Skeleton, file access, bitmap decoding | Done (SDL `SDL_LoadBMP`; own checked decoder pending, R5/R6) |
-| 2 | All formats (DFM, NE resources, WAV, MIDI, AVI) | DFM, WAV, AVI done; NE cursor reader done (2026-11-30); no Python-vs-C dump check yet (R6) |
+| 2 | All formats (DFM, NE resources, WAV, MIDI, AVI) | DFM, WAV, AVI done; NE cursor reader done (2026-11-30); MIDI reader done and checked against `mido` on all 16 files (2026-11-30); no Python-vs-C DFM/BMP dump check yet (R6) |
 | 3 | Engine MVP, one screen end to end | Done |
 | 4 | All content | Done: 294 scenes, all modules playable |
 | 5 | Widgets | Done (crayon toolbar, palette, puzzle tray) |
 | 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors not scaled, maze `LIT_*` cursors unused, no settings file, licence notices missing (R5, R6, R9) |
 | 7 | Regression harness against the original | Not started (R8). Self-consistency tests exist in `tests/run.sh`. |
-| R | Repair steps R0–R9 | R0 and R1 in progress (2026-11-30) |
+| R | Repair steps R0–R9 | R0, R1 and R2 done (2026-11-30); R1.5 (release, history) waits for the owner |
 
 ## Risks
 
@@ -37,7 +37,6 @@ alters these. The conformance review and repair steps R0–R9 are in
 | No pixel comparison with the original | Regressions and wrong guesses go unnoticed | R8 harness, using an "original" profile with all port fixes off |
 | Video is timed by the wall clock | A/V drift on slow devices | R4: drive video from the audio clock |
 | Delphi 1 NE decompilation is hard; tool support is uncertain | R3 is slow | Start from DFM event-handler names and strings; trace only the rules the port needs |
-| Android has no music until R2 | Feature regression on Android | R2: vendored OPL3 synth on all platforms |
 | Cursor colours may be inverted: the Win16 XOR bit (1 = white) is passed unchanged as SDL's data bit (1 = black) | Brush cursor drawn in the wrong colours | Check against the original during R5 |
 | The public `latest` release and git history still contain the removed OGG and addon files | Disc-derived content stays downloadable | Owner decides whether to replace the release and rewrite history (R1.5) |
 | Original disc data only exists locally in a file manager Trash folder | Data can be lost on a Trash purge, so tests can't run | Restore the extracted tree outside Trash, or re-extract it with `docs/abc-re/tools/extract_mdf.sh` |

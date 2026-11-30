@@ -33,7 +33,7 @@ jobs:
         run: >-
           pacman -S --noconfirm --needed
           base-devel cmake ninja pkgconf
-          sdl3 sdl3_image sdl3_mixer ffmpeg fluidsynth
+          sdl3 sdl3_image sdl3_mixer ffmpeg
 
       - name: Configure and build
         run: |
@@ -48,14 +48,14 @@ jobs:
           mkdir -p "dist/$name"
           cp build/abc-sdl "dist/$name/"
           cp -r addon "dist/$name/"
-          cp README.md "dist/$name/"
+          cp README.md LICENSE "dist/$name/"
+          cp third_party/LICENSES.md "dist/$name/THIRD-PARTY-LICENSES.md"
           cat > "dist/$name/README-linux.txt" <<'EOF'
           Built on Arch Linux.
 
           Runtime packages:
-            sdl3 sdl3_image sdl3_mixer ffmpeg fluidsynth
+            sdl3 sdl3_image sdl3_mixer ffmpeg
 
-          A GM soundfont (for example soundfont-fluid) is needed for MIDI music.
           Run ./abc-sdl --data /path/to/abc
           EOF
           tar -C dist -czf "$name.tar.gz" "$name"
@@ -86,7 +86,6 @@ jobs:
             mingw-w64-x86_64-sdl3-image
             mingw-w64-x86_64-sdl3-mixer
             mingw-w64-x86_64-ffmpeg
-            mingw-w64-x86_64-fluidsynth
             zip
 
       - name: Configure and build
@@ -105,7 +104,8 @@ jobs:
           mkdir -p "$dest"
           cp build/abc-sdl.exe "$dest/"
           cp -r addon "$dest/"
-          cp README.md "$dest/"
+          cp README.md LICENSE "$dest/"
+          cp third_party/LICENSES.md "$dest/THIRD-PARTY-LICENSES.md"
           cat > "$dest/README-windows.txt" <<'EOF'
           Windows x86_64 build (MSYS2/MinGW).
 

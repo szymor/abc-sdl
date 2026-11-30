@@ -32,11 +32,11 @@ The reverse-engineering specification this port is based on lives in
 | Spot the difference (Szczegoly) | complete — paired differences, highlights, completion |
 | Maze (Labirynt) | complete — 1-bpp collision map, cursor-following player, good/bad exits |
 | Zgadywanka 1–4 | complete — all 35 scenes, counters and feedback |
-| Audio | WAV one-shots + spoken task cues (SDL3_mixer), looping shuffled MIDI playlists (FluidSynth); one spoken cue at a time, while short SFX such as the wrong-answer buzz may mix over speech |
+| Audio | WAV one-shots + spoken task cues (SDL3_mixer), looping shuffled MIDI playlists (the disc `.MID` files on an emulated OPL3 FM chip, every platform); one spoken cue at a time, while short SFX such as the wrong-answer buzz may mix over speech |
 | Video (AVI) | complete — Cinepak/MSVideo1/Indeo3 decoded by FFmpeg into the `TEkran` rect, with audio |
 | Cursors (`PEDZEL`, `LIT_*`) | brush cursor read from the user's `ABC.EXE` at run time; the maze draws the word's letter as a sprite (the `LIT_*` cursors are not used yet) |
 | Printing | exports a PNG instead of GDI printing |
-| Android | Gradle/NDK port with first-run CD-data import, touch controls and decode-only FFmpeg; no music until the OPL3 synth lands |
+| Android | Gradle/NDK port with first-run CD-data import, touch controls, decode-only FFmpeg and the same OPL3 FM music |
 
 Every scene was loaded and drawn in a headless pass (`--script` over all 294
 IDs) without errors. Every game module was driven to completion by scripted
@@ -48,16 +48,16 @@ clicks and returned to the expected word scene.
 
 Requirements:
 
-* C11 compiler, CMake ≥ 3.20
+* C11 and C++17 compilers (C++ only for the bundled ymfm OPL3 emulator), CMake ≥ 3.20
 * SDL3, SDL3_image, SDL3_mixer
 * FFmpeg development libraries (libavformat/avcodec/swscale/swresample) for AVI
-* FluidSynth (optional, for MIDI music) + a GM soundfont
+* Nothing extra for music: the OPL3 emulator (ymfm) and the FM instrument bank
+  (Freedoom GENMIDI) are bundled, see [`third_party/LICENSES.md`](third_party/LICENSES.md)
 
 On Arch:
 
 ```bash
-sudo pacman -S base-devel cmake sdl3 sdl3_image sdl3_mixer ffmpeg \
-               fluidsynth soundfont-fluid
+sudo pacman -S base-devel cmake sdl3 sdl3_image sdl3_mixer ffmpeg
 ```
 
 Build:
@@ -149,12 +149,20 @@ the hub for a letter/game and returning restores the same scroll offset.
 
 ### Audio
 
-WAV playback uses SDL3_mixer. MIDI playlists are rendered with FluidSynth into
-an SDL audio stream. Each track is played once and then followed by a randomly
-chosen track from the same playlist, so the music loops without repeating a
-fixed order. The first existing soundfont among
-`/usr/share/soundfonts/FluidR3_GM.sf2`, `SC-55`, `freepats`, … is used; set
-`ABC_SOUNDFONT=/path/file.sf2` to override.
+WAV playback uses SDL3_mixer. Music is the disc's own `.MID` files, played on
+an emulated Yamaha YMF262 (OPL3) FM chip, the sound most Sound Blaster owners
+heard in 1996 (owner decision, `docs/PLAN.md`). `src/midi.c` reads the files,
+`src/fmsynth.c` plays General MIDI on the chip with the Freedoom GENMIDI
+instrument bank, and `src/opl.cpp` wraps the bundled ymfm emulator. The synth
+renders into its own SDL audio stream at the chip's 49716 Hz; SDL resamples it.
+Each track is played once and then followed by a randomly chosen track from
+the same playlist, so the music loops without repeating a fixed order (the
+original `TRandomMediaPlayer` rule is still to be traced, REPAIR_PLAN R3).
+
+`abc-sdl --midi-render FILE.MID --out FILE.wav` renders a song offline;
+`--midi-dump FILE.MID` prints its merged event list, which
+`tools/midi_dump.py --compare build/abc-sdl DATA/MIDI` checks against the
+independent `mido` library.
 
 ---
 
@@ -166,7 +174,11 @@ src/dfm.c       Delphi binary DFM (TPF0) parser
 src/scene.c     FRM loader → components, bitmaps/masks, rendering, hit testing,
                 generic component state machine, transitions
 src/modules.c   per-module behaviour for all 10 module families
-src/audio.c     WAV cache/one-shots, MIDI playlists (FluidSynth)
+src/audio.c     WAV cache/one-shots, MIDI playlists
+src/midi.c      Standard MIDI File reader (tracks merged, tempo map applied)
+src/fmsynth.c   General MIDI on OPL3: GENMIDI patches, voices, song player
+src/opl.cpp     C wrapper around the bundled ymfm YMF262 emulator
+third_party/    ymfm (BSD-3) and the licence notices of bundled code
 src/video.c     AVI demux/decode (FFmpeg), frame timing, audio extraction
 src/font.c      tiny 5×7 bitmap font for placeholders and toasts
 src/util.c      file loading, case-insensitive Windows path resolution
