@@ -38,6 +38,10 @@ DATA="$DATA" tests/run.sh
 ```
 
 ```bash
+DATA="$DATA" tools/check --fuzz 60
+```
+
+```bash
 ./build/abc-tool self-test "$DATA" && python3 tools/check_formats.py build/abc-tool "$DATA"
 ```
 

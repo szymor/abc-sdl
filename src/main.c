@@ -3,6 +3,8 @@
 #include "font.h"
 #include "platform/platform.h"
 #include "scene.h"
+#include "clock.h"
+#include "rng.h"
 #include "settings.h"
 #include "viewer.h"
 #include "util.h"
@@ -280,7 +282,8 @@ static void usage(void)
          "  --out FILE        output PNG for --shot, or for --view (one view, then exit)\n"
          "  --script FILE     run a script, one command per line: scene ID, render,\n"
          "                    move X Y, click X Y, down X Y, up X Y, wait MS,\n"
-         "                    shot FILE, dump, player X Y\n"
+         "                    shot FILE, dump, player X Y, seed N; time is virtual\n"
+         "                    (wait advances it without sleeping), seed fixed at 1\n"
          "  --help            this text\n"
          "\n"
          "Format checks and dumps (scenes, bitmaps, MIDI) are in abc-tool.\n"
@@ -445,6 +448,11 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
         log_error("cannot open script %s", file);
         return 1;
     }
+    /* Scripts run on the virtual clock with a fixed seed: `wait` moves
+       time forward without sleeping, so a run repeats exactly and takes as
+       long as the work, not the waits. */
+    clock_use_virtual(10000);
+    rng_seed(1);
     int id = start;
     Scene *s = scene_load(r, root, addon, id);
     if (!s) {
@@ -454,7 +462,16 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
     s->mouse_x = s->mouse_y = -1;
     char line[512];
     int rc = 0;
+    int lineno = 0;
+#define SCRIPT_ERROR(...)                                           \
+    do {                                                            \
+        log_error("%s:%d: ", file, lineno);                         \
+        log_error(__VA_ARGS__);                                     \
+        rc = 1;                                                     \
+        goto done;                                                  \
+    } while (0)
     while (fgets(line, sizeof(line), f)) {
+        lineno++;
         char *p = line;
         while (*p == ' ' || *p == '\t')
             p++;
@@ -469,7 +486,7 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
         if (strcmp(op, "move") == 0 || strcmp(op, "click") == 0 ||
             strcmp(op, "down") == 0 || strcmp(op, "up") == 0) {
             if (sscanf(p, "%*s %d %d", &x, &y) != 2)
-                continue;
+                SCRIPT_ERROR("%s needs X Y", op);
             s->mouse_x = x;
             s->mouse_y = y;
             if (strcmp(op, "click") == 0) {
@@ -483,22 +500,27 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
                 scene_mouse_up(s, x, y);
             }
         } else if (strcmp(op, "wait") == 0) {
-            if (sscanf(p, "%*s %d", &ms) != 1)
-                continue;
+            if (sscanf(p, "%*s %d", &ms) != 1 || ms < 0)
+                SCRIPT_ERROR("wait needs milliseconds");
             int steps = ms / 16;
             for (int i = 0; i < steps; i++) {
+                clock_advance(16);
                 scene_update(s, 0.016f);
                 audio_tick();
-                SDL_Delay(16);
                 int nr = script_navigate(r, root, addon, &s, &id);
                 if (nr < 0) {
                     rc = 0;
                     goto done;
                 }
             }
+        } else if (strcmp(op, "seed") == 0) {
+            unsigned seed = 0;
+            if (sscanf(p, "%*s %u", &seed) != 1)
+                SCRIPT_ERROR("seed needs a number");
+            rng_seed(seed);
         } else if (strcmp(op, "shot") == 0) {
             if (sscanf(p, "%*s %399s", arg) != 1)
-                continue;
+                SCRIPT_ERROR("shot needs a file name");
             SDL_SetRenderTarget(r, canvas);
             SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
             SDL_RenderClear(r);
@@ -514,7 +536,7 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
             SDL_SetRenderTarget(r, NULL);
         } else if (strcmp(op, "player") == 0) {
             if (sscanf(p, "%*s %d %d", &x, &y) != 2)
-                continue;
+                SCRIPT_ERROR("player needs X Y");
             scene_set_player(s, x, y);
         } else if (strcmp(op, "dump") == 0) {
             printf("scene=%d found=%d target=%d sel=%d complete=%d player=%d,%d video=%d request=%d scroll=%d\n",
@@ -523,7 +545,7 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
                    s->request_pending ? s->request_id : 0, s->scroll);
         } else if (strcmp(op, "scene") == 0) {
             if (sscanf(p, "%*s %d", &x) != 1)
-                continue;
+                SCRIPT_ERROR("scene needs an id");
             scene_free(s);
             id = x;
             s = scene_load(r, root, addon, id);
@@ -532,6 +554,8 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
                 goto done;
             }
             s->mouse_x = s->mouse_y = -1;
+        } else {
+            SCRIPT_ERROR("unknown command \"%s\"", op);
         }
         scene_update(s, 0.016f);
         if (s->print_requested) {
@@ -553,6 +577,7 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
             goto done;
     }
 done:
+#undef SCRIPT_ERROR
     fclose(f);
     if (s)
         scene_free(s);

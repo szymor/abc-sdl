@@ -276,6 +276,22 @@ on first run); drop the `ABC.INI` and `docs/abc-re/abc` fallbacks from release b
 mode. Compile with `-Wpedantic -Wshadow`, C17, extensions off.
 
 ### R7 — Deterministic, layered tests
+
+*Status 2026-12-01: done.*
+- *`src/clock.c`: every engine timer reads `clock_ms()`. Scripts switch to a virtual clock that
+  `wait` advances in 16 ms steps without sleeping; the suite now runs in ~18 s and a script run
+  twice gives identical states, music choices and pixels (tested). Script typos and bad arguments
+  fail with the line number; `seed N` reseeds.*
+- *Randomness: `src/rng.c` (xorshift32, a labelled port rule) replaces `rand()` in the music
+  playlist, the only random choice in the port; scripts seed it with 1. Delphi's `Random` was
+  not reproduced: its multiplier `$08088405` occurs nowhere in `ABC.EXE` (searched as a 32-bit
+  constant and as 16-bit halves), so the original most likely does not link `System.Random`;
+  how `TRandomMediaPlayer` picks a track moves to R3.*
+- *`tools/check`: Release suite, the suite on an ASan + UBSan build plus a leak-checked
+  `abc-tool self-test`, and `--fuzz N` libFuzzer runs (`tests/fuzz/fuzz.c`, `ABC_FUZZ` CMake
+  option) for the DFM, BMP, WAV, MIDI and NE readers, seeded from the disc by
+  `tools/fuzz_corpus.py`. First runs: ~17 million inputs, no crash or sanitizer report.*
+- *Not fuzzed: the CD image reader (file-based API).*
 Virtual clock and fixed seed test mode (script `wait` advances virtual time, no sleeping);
 reproduce Delphi's `Random` generator. One `tools/check` running: format cross-check, self-test,
 screen scripts, under ASan/UBSan. Add a libFuzzer target for `dfm_parse` and the BMP reader.

@@ -8,6 +8,7 @@
 #include "fmsynth.h"
 #include "midi.h"
 #include "opl.h"
+#include "rng.h"
 #include "wav.h"
 
 bool audio_enabled = false;
@@ -40,9 +41,9 @@ static int music_next_index(void)
         return -1;
     if (!music_random_loop)
         return (music_current + 1) % music_count;
-    int idx = rand() % music_count;
+    int idx = (int)rng_below((uint32_t)music_count);
     if (music_count > 1 && idx == music_current)
-        idx = (idx + 1 + rand() % (music_count - 1)) % music_count;
+        idx = (idx + 1 + (int)rng_below((uint32_t)(music_count - 1))) % music_count;
     return idx;
 }
 
@@ -153,7 +154,7 @@ bool audio_init(void)
     for (int i = 0; i < AUDIO_TRACKS; i++)
         tracks[i] = MIX_CreateTrack(mixer);
     audio_enabled = true;
-    srand((unsigned)SDL_GetTicks());
+    rng_seed((uint32_t)SDL_GetTicksNS());   /* scripts reseed with a fixed value */
     synth_init();
     return true;
 }

@@ -17,6 +17,14 @@ endif()
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wno-unused-parameter)
 
+# Fuzzing build (clang only): abc_core and one libFuzzer target per format
+# reader, with ASan/UBSan; no player.  tools/check runs them.
+option(ABC_FUZZ "Build the libFuzzer targets in tests/fuzz instead of the game" OFF)
+if(ABC_FUZZ)
+  add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer -g)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
 # abc_core: the disc format readers and the FM music synth, headless (no
 # SDL).  Shared by the player and abc-tool.
 set(ABC_CORE_SOURCES
@@ -27,6 +35,7 @@ set(ABC_CORE_SOURCES
   src/bmp.c
   src/wav.c
   src/midi.c
+  src/rng.c
   src/fmsynth.c
   src/opl.cpp
   third_party/ymfm/ymfm_opl.cpp
@@ -45,8 +54,21 @@ if(NOT WIN32)
   target_link_libraries(abc_core PUBLIC m)
 endif()
 
+if(ABC_FUZZ)
+  foreach(target DFM BMP WAV MIDI NE)
+    string(TOLOWER ${target} name)
+    add_executable(fuzz_${name} tests/fuzz/fuzz.c)
+    target_compile_definitions(fuzz_${name} PRIVATE FUZZ_${target}=1)
+    target_link_libraries(fuzz_${name} PRIVATE abc_core)
+    target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer)
+    set_target_properties(fuzz_${name} PROPERTIES LINKER_LANGUAGE CXX)
+  endforeach()
+  return()
+endif()
+
 set(ABC_SOURCES
   src/main.c
+  src/clock.c
   src/settings.c
   src/viewer.c
   src/audio.c

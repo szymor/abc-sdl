@@ -72,6 +72,44 @@ else
     echo "   (set IMAGE=/path/to/disc.mdf|.iso to test reading the CD image)"
 fi
 
+echo "== repeatable runs"
+# Scripts use the virtual clock and a fixed seed: the same script twice gives
+# the same states, the same music choices and the same pixels.
+cat > "$TMP/rep.txt" <<EOF
+scene 1001
+wait 300
+click 120 380
+wait 2000
+dump
+scene 3016
+wait 200
+click 427 400
+wait 2500
+dump
+shot $TMP/rep.png
+scene 1001
+wait 200
+scene 2003
+wait 200
+scene 1001
+wait 200
+EOF
+for k in 1 2; do
+    ABC_DEBUG=1 SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" \
+        --script "$TMP/rep.txt" 2>&1 | grep -E "^scene=|music track|TV button" > "$TMP/rep$k.log"
+    mv "$TMP/rep.png" "$TMP/rep$k.png"
+done
+[ "$(grep -c "music track" "$TMP/rep1.log")" -ge 3 ]
+cmp -s "$TMP/rep1.log" "$TMP/rep2.log"
+cmp -s "$TMP/rep1.png" "$TMP/rep2.png"
+printf 'scene 1001\nwiat 100\n' > "$TMP/bad.txt"
+if SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --script "$TMP/bad.txt" > "$TMP/bad.log" 2>&1; then
+    echo "a script with an unknown command passed" >&2
+    exit 1
+fi
+grep -q 'unknown command "wiat"' "$TMP/bad.log"
+echo "   same script twice: same states, music choices and pixels; typos fail"
+
 echo "== viewer"
 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --view 3046/rzecz --out "$TMP/view.png" \
     > "$TMP/view.log" 2>&1

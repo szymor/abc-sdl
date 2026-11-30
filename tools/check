@@ -1,0 +1,73 @@
+#!/bin/sh
+# Every check in one command (REPAIR_PLAN R7).
+#
+#   DATA=/path/to/disc [IMAGE=/path/to/ABC.mdf] tools/check [--quick] [--fuzz SECONDS]
+#
+#   1. Release build (build/) and tests/run.sh: format self-test and
+#      cross-checks, scene scripts on the virtual clock, music, images.
+#   2. Unless --quick: the same suite on an ASan + UBSan build (build-san/),
+#      and abc-tool self-test with leak checking.
+#   3. With --fuzz N (needs clang): each format reader's libFuzzer target
+#      (build-fuzz/) for N seconds, seeded from the disc.
+# DATA (and IMAGE) are the user's disc; nothing from them is written into
+# the repository (the build folders are git-ignored).
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+QUICK=0
+FUZZ=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --quick) QUICK=1 ;;
+    --fuzz) FUZZ=$2; shift ;;
+    *) echo "usage: DATA=... [IMAGE=...] tools/check [--quick] [--fuzz SECONDS]" >&2; exit 2 ;;
+    esac
+    shift
+done
+: "${DATA:?set DATA to the disc folder or image}"
+JOBS=$(nproc 2>/dev/null || echo 4)
+
+echo "### release build"
+cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_BUILD_TYPE=Release > /dev/null
+cmake --build "$ROOT/build" -j "$JOBS" > /dev/null
+BIN="$ROOT/build/abc-sdl" TOOL="$ROOT/build/abc-tool" "$ROOT/tests/run.sh"
+
+if [ "$QUICK" -eq 0 ]; then
+    echo "### sanitizer build (ASan + UBSan)"
+    SAN="-fsanitize=address,undefined -fno-omit-frame-pointer"
+    cmake -S "$ROOT" -B "$ROOT/build-san" -DCMAKE_BUILD_TYPE=Debug \
+        -DCMAKE_C_FLAGS="$SAN" -DCMAKE_CXX_FLAGS="$SAN" \
+        -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" > /dev/null
+    cmake --build "$ROOT/build-san" -j "$JOBS" > /dev/null
+    # Leaks are checked where only our code runs; SDL, the audio driver and
+    # FFmpeg keep process-lifetime allocations the player cannot free.
+    ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+        "$ROOT/build-san/abc-tool" self-test "$DATA"
+    ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+        BIN="$ROOT/build-san/abc-sdl" TOOL="$ROOT/build-san/abc-tool" "$ROOT/tests/run.sh"
+fi
+
+if [ "$FUZZ" -gt 0 ]; then
+    echo "### fuzzing, $FUZZ s per reader"
+    if ! command -v clang > /dev/null; then
+        echo "clang not found: fuzzing skipped" >&2
+    else
+        CC=clang CXX=clang++ cmake -S "$ROOT" -B "$ROOT/build-fuzz" -DABC_FUZZ=ON \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo > /dev/null
+        cmake --build "$ROOT/build-fuzz" -j "$JOBS" > /dev/null
+        CORPUS="$ROOT/build-fuzz/corpus"
+        [ -d "$CORPUS/dfm" ] || python3 "$ROOT/tools/fuzz_corpus.py" "$DATA" "$CORPUS"
+        mkdir -p "$ROOT/build-fuzz/crashes"
+        for t in dfm bmp wav midi ne; do
+            "$ROOT/build-fuzz/fuzz_$t" -max_total_time="$FUZZ" -max_len=500000 \
+                -close_fd_mask=3 -print_final_stats=1 -artifact_prefix="$ROOT/build-fuzz/crashes/$t-" \
+                "$CORPUS/$t" > "$ROOT/build-fuzz/$t.log" 2>&1 || {
+                echo "fuzz_$t found a crash: see build-fuzz/crashes/ and build-fuzz/$t.log" >&2
+                exit 1
+            }
+            runs=$(sed -n 's/^stat::number_of_executed_units: *//p' "$ROOT/build-fuzz/$t.log")
+            echo "   fuzz_$t: ${runs:-?} runs, no crash"
+        done
+    fi
+fi
+echo "### all checks passed"

@@ -1,5 +1,6 @@
 #include "scene.h"
 #include "bmp.h"
+#include "clock.h"
 #include "ne.h"
 #include "wav.h"
 #include "font.h"
@@ -1386,7 +1387,7 @@ Scene *scene_load(SDL_Renderer *r, const char *data_root, const char *addon_root
     if (getenv("ABC_DEBUG"))
         fprintf(stderr, "scene %d origin %d,%d\n", id, s->origin_x, s->origin_y);
 
-    s->now = SDL_GetTicks();
+    s->now = clock_ms();
     s->start_time = s->now;
     for (int i = 0; i < s->ncomps; i++)
         load_comp(s, &s->comps[i]);
@@ -1663,7 +1664,7 @@ void comp_set_state(Scene *s, Comp *c, CompState st)
            opens) should not cut the spoken task instruction by accident. */
         if (st == ST_ABNORMAL && c->autoplay_abnormal && c->wav_abnormal) {
             c->hover_wave_pending = true;
-            c->hover_wave_at = SDL_GetTicks() + 250;
+            c->hover_wave_at = clock_ms() + 250;
         } else {
             c->hover_wave_pending = false;
         }
@@ -1736,7 +1737,7 @@ void comp_anim_start(Scene *s, Comp *c, bool show)
         c->visible = true;
     c->anim_index = 0;
     c->anim_playing = true;
-    c->anim_next = SDL_GetTicks() + (uint64_t)c->interval;
+    c->anim_next = clock_ms() + (uint64_t)c->interval;
 }
 
 void scene_request(Scene *s, int id)
@@ -1752,7 +1753,7 @@ void scene_complete(Scene *s, int delay_ms)
     if (s->complete)
         return;
     s->complete = true;
-    s->complete_at = SDL_GetTicks();
+    s->complete_at = clock_ms();
     s->complete_delay_ms = delay_ms;
     /* Puzzle's _WaveLicznik is the long spoken congratulation; it belongs
        at the end, not on each placed piece. */
@@ -1771,7 +1772,7 @@ void scene_complete(Scene *s, int delay_ms)
 void scene_toast(Scene *s, const char *msg, int ms)
 {
     snprintf(s->toast, sizeof(s->toast), "%s", msg ? msg : "");
-    s->toast_until = SDL_GetTicks() + (uint64_t)ms;
+    s->toast_until = clock_ms() + (uint64_t)ms;
 }
 
 void scene_set_player(Scene *s, int x, int y)
@@ -2012,7 +2013,7 @@ static void restart_scene_music(Scene *s)
 
 void scene_update(Scene *s, float dt)
 {
-    s->now = SDL_GetTicks();
+    s->now = clock_ms();
     hover_update(s);
     hover_wave_update(s);
     anim_update(s);

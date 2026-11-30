@@ -452,6 +452,21 @@ DATA=docs/abc-re/abc tests/run.sh
 With `IMAGE=/path/to/ABC.mdf` (or `.iso`) the suite also reads the CD image
 and checks that it gives the same scenes, music and clips as the folder.
 
+Scripts run on a virtual clock with a fixed random seed: `wait` moves the
+game's time forward without sleeping, so a run repeats exactly (the suite
+checks this) and takes as long as the work, not the waits. Unknown script
+commands and bad arguments fail the run with the line number.
+
+`tools/check` runs everything: the suite on a Release build, the suite again
+on an ASan + UBSan build (plus a leak-checked `abc-tool self-test`), and with
+`--fuzz SECONDS` the libFuzzer targets for the scene, bitmap, WAV, MIDI and
+EXE-resource readers (clang; seeded from your disc into the git-ignored
+`build-fuzz/`):
+
+```bash
+DATA=docs/abc-re/abc tools/check --fuzz 60
+```
+
 Individual tools:
 
 Data validation (no window needed; the folder or the CD image):

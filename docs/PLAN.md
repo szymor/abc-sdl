@@ -27,7 +27,7 @@ alters these. The conformance review and repair steps R0–R9 are in
 | 4 | All content | Done: 294 scenes, all modules playable |
 | 5 | Widgets | Done (crayon toolbar, palette, puzzle tray) |
 | 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors not scaled, maze `LIT_*` cursors unused, no settings file, licence notices missing (R5, R6, R9) |
-| 7 | Regression harness against the original | Not started (R8). Self-consistency tests exist in `tests/run.sh`. |
+| 7 | Regression harness against the original | Not started (R8). Self-consistency tests in `tests/run.sh` run on a virtual clock and repeat exactly; `tools/check` adds sanitizers and fuzzing (R7, 2026-12-01). |
 | R | Repair steps R0–R9 | R0, R1, R2, R6 done (2026-11-30); R1.5 (release, history) waits for the owner |
 
 ## Risks

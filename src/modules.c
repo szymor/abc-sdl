@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "scene.h"
+#include "clock.h"
 #include "font.h"
 #include "recipes.h"
 #include "util.h"
@@ -1615,7 +1616,7 @@ static bool tv_click(Scene *s, int x, int y, Comp *hit)
         if (!base) base = strrchr(which, '/');
         snprintf(s->video_label, sizeof(s->video_label), "%s: %s", label,
                  base ? base + 1 : which);
-        s->video_until = SDL_GetTicks() + 3000;
+        s->video_until = clock_ms() + 3000;
     } else if (music_active) {
         /* TV clips carry their own soundtrack; pause the scene music until
            playback ends or the clip is dismissed. */

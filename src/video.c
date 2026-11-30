@@ -1,5 +1,6 @@
 #include "video.h"
 #include "audio.h"
+#include "clock.h"
 #include "util.h"
 
 #include <stdlib.h>
@@ -430,7 +431,7 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
     /* Start the audio and the video clock together.  Subsequent frames are
        scheduled by their PTS, not by a fixed frame counter, so long clips do
        not drift away from the audio. */
-    v->start_ms = SDL_GetTicks();
+    v->start_ms = clock_ms();
     audio_play_video(v->audio, 1.0f);
     v->next_ms = v->start_ms + v->frame_ms;
     return v;
@@ -455,7 +456,7 @@ VideoPlayer *video_open_still(SDL_Renderer *renderer, SDL_Surface *picture,
     v->still = true;
     v->width = picture->w;
     v->height = picture->h;
-    v->still_end_ms = SDL_GetTicks() + duration_ms;
+    v->still_end_ms = clock_ms() + duration_ms;
     /* Same audio handover as a real clip: stop one-shots and any previous
        video soundtrack; the still itself is silent. */
     audio_play_video(NULL, 1.0f);
