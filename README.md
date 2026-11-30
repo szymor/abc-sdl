@@ -34,9 +34,9 @@ The reverse-engineering specification this port is based on lives in
 | Zgadywanka 1–4 | complete — all 35 scenes, counters and feedback |
 | Audio | WAV one-shots + spoken task cues (SDL3_mixer), looping shuffled MIDI playlists (FluidSynth); one spoken cue at a time, while short SFX such as the wrong-answer buzz may mix over speech |
 | Video (AVI) | complete — Cinepak/MSVideo1/Indeo3 decoded by FFmpeg into the `TEkran` rect, with audio |
-| Cursors (`PEDZEL`, `LIT_*`) | brush cursor extracted from `ABC.EXE`; the maze draws the word's letter as a sprite (the `LIT_*` resources are available in `src/cursors_data.h`) |
+| Cursors (`PEDZEL`, `LIT_*`) | brush cursor read from the user's `ABC.EXE` at run time; the maze draws the word's letter as a sprite (the `LIT_*` cursors are not used yet) |
 | Printing | exports a PNG instead of GDI printing |
-| Android | Gradle/NDK port with first-run CD-data import, touch controls, OGG music and decode-only FFmpeg |
+| Android | Gradle/NDK port with first-run CD-data import, touch controls and decode-only FFmpeg; no music until the OPL3 synth lands |
 
 Every scene was loaded and drawn in a headless pass (`--script` over all 294
 IDs) without errors. Every game module was driven to completion by scripted
@@ -67,13 +67,6 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
 
-`src/cursors_data.h` is generated from the original executable (requires
-`icoutils`); regenerate it with:
-
-```bash
-python3 tools/extract_cursors.py docs/abc-re/abc/ABC.EXE
-```
-
 ## Run
 
 ```bash
@@ -91,9 +84,8 @@ python3 tools/extract_cursors.py docs/abc-re/abc/ABC.EXE
 Assets missing from the disc tree are looked up in an addon directory. The
 default is `./addon` in the repository root (also found as `../addon` when
 running from `build/`); `$ABC_ADDON` or `--addon DIR` overrides it. The disc
-tree always wins when it contains the file. The bundled addon currently
-supplies the missing IGLO photo `AVI/46_2.AVI`, the IGLO letter-playground
-hover artwork `OVR/2009_IGLO_hover.bmp`, and its hover cue `WAV/46H.WAV`.
+tree always wins when it contains the file. The addon may hold only
+project-made files and is currently empty (see [`addon/README.md`](addon/README.md)).
 
 Default start scene is `100` (splash). Useful options:
 
@@ -113,9 +105,9 @@ Default start scene is `100` (splash). Useful options:
 
 The Android app contains **no original game data**.  On first launch it asks
 for the extracted `abc/` folder, copies it into app-private storage, and then
-runs the same native engine.  The small `addon/` tree (IGLO artwork/WAV, the
-IGLO photo, and rendered MIDI OGGs) is embedded in the APK and installed
-automatically; there is no separate add-on folder picker.
+runs the same native engine.  The `addon/` tree (project-made files only) is
+embedded in the APK and installed automatically; there is no separate add-on
+folder picker.
 
 ```bash
 tools/fetch_android_deps.sh
@@ -177,9 +169,10 @@ src/audio.c     WAV cache/one-shots, MIDI playlists (FluidSynth)
 src/video.c     AVI demux/decode (FFmpeg), frame timing, audio extraction
 src/font.c      tiny 5×7 bitmap font for placeholders and toasts
 src/util.c      file loading, case-insensitive Windows path resolution
+src/ne.c        Win16 NE resource reader (cursors from the user's ABC.EXE)
 src/platform/   Android/desktop paths, content roots, audio-focus bridge
 android/        Gradle project, content importer, Java activity/bridge
-tools/          cursor extraction, MIDI→OGG, Android deps/FFmpeg builds
+tools/          Android deps/FFmpeg builds, launcher icon
 ```
 
 The engine mirrors the original's component semantics:
@@ -228,11 +221,11 @@ Requested fixes that are active by default:
 * **IGLO navigation:** the I word arrows are re-linked through IGLO (3046), so
   it is reachable by default; the arrow click sounds are re-pointed to IGLO's
   own samples (`46cm`/`46ck`), not the old IREK/IGŁA targets. The word screen
-  and puzzle already exist, and the bundled addon supplies its missing photo.
-  The I letter playground also
-  uses `OVR/2009_IGLO_hover.bmp`: hovering the baked igloo shows the addon
-  artwork and plays the same 0.3 s hover cue as the IGLO word-screen object
-  (`WAV/46H.WAV`); clicking it opens IGLO.
+  and puzzle already exist; its photo (`46_2.AVI`) is missing from the disc,
+  so the photo button stays disabled. The I letter playground has an
+  invisible hotspot over the baked igloo: hovering it plays the same 0.3 s
+  hover cue as the IGLO word-screen object (read from `FRM/3046.FRM`,
+  component `rzecz`), and clicking it opens IGLO.
 * **Word-entry audio:** clicking a word-screen arrow or a letter-playground
   object plays the target word's click WAV. That WAV is no longer stopped by
   the immediately following scene change, so the recording is actually audible
@@ -280,8 +273,8 @@ Requested fixes that are active by default:
 * **Absent/reused clips:** a film/photo button is enabled only if the clip
   belonging to that word (`<word>_1.AVI` / `<word>_2.AVI`) exists. This
   disables `4_1` and `135_1` and also stops words 6 and 135 from playing the
-  unrelated `9_2.AVI` (the ladybird) through their photo buttons. The missing
-  `46_2.AVI` photo is supplied by the bundled addon. Disabled buttons use the
+  unrelated `9_2.AVI` (the ladybird) through their photo buttons. The IGLO
+  photo `46_2.AVI` is missing from the disc. Disabled buttons use the
   flat yellow placeholder baked into `tlo`; no translucent hotspot tint is
   drawn over it.
 * **Puzzle board:** the `p01…p14` slots are filled with their VCL `Color` and
@@ -473,19 +466,24 @@ unavailable at build time the old placeholder card is used instead.
 ## Cursors
 
 The brush (`PEDZEL`) and the twelve maze letters (`LIT_C`, `LIT_D`, …) are
-extracted from `ABC.EXE` into `src/cursors_data.h` by
-`tools/extract_cursors.py` (requires `wrestool` from `icoutils`). The brush is
+`RT_GROUP_CURSOR` resources in `ABC.EXE`. `src/ne.c` reads them from the
+user's executable at run time; nothing extracted from the EXE is stored in
+the repository. The brush is
 installed while a colouring page is open, and scenes without a custom cursor
 restore SDL's default arrow (SDL3's `SDL_SetCursor(NULL)` only redraws the
 current cursor). The maze currently draws the word's initial as a sprite at the
-player position rather than replacing the OS pointer; the extracted `LIT_*`
-arrays are ready for a future cursor mode.
+player position rather than replacing the OS pointer; the `LIT_*` cursors
+can be loaded the same way for a future cursor mode.
 
 **Next milestones**
 
-1. Use the `LIT_*` cursors as the actual maze pointer (and revisit whether the
-   player letter should follow the pointer or replace it).
-2. **Polish glyphs in the tiny font** (currently ASCII only) and a proper
-   print dialog/export layout.
-3. Add an IGLO hotspot/overlay to the I letter playground; remaining content
-   decisions (YETI numbering, fallback links) are still original data.
+See [`docs/PLAN.md`](docs/PLAN.md) for milestones, risks and decisions, and
+[`docs/REPAIR_PLAN.md`](docs/REPAIR_PLAN.md) for the steps that bring the port
+in line with [`docs/PORTING_GUIDELINES.md`](docs/PORTING_GUIDELINES.md).
+
+## Licence
+
+The port's code is MIT-licensed (see [`LICENSE`](LICENSE)). *Moje Pierwsze
+ABC* and all of its content are © 1996 OPTIMUS NEXUS / “WiT & Luk”. No game
+data is included in this repository or in any build; the port reads it from
+your own disc.

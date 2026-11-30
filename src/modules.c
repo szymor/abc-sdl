@@ -366,25 +366,10 @@ static void reset_game(Scene *s)
     }
 }
 
-/* Prefer a pre-rendered addon MIDI OGG over the disc's .MID file.  This
-   lets Android (and desktop without FluidSynth) play the soundtrack through
-   SDL_mixer while keeping the original data untouched. */
+/* Music comes only from the disc's .MID files.  Pre-rendered OGGs are
+   derivatives of the original music and are no longer looked up. */
 static char *resolve_music(Scene *s, const char *win_path)
 {
-    if (win_path && str_iends(win_path, ".mid")) {
-        char alt[600];
-        snprintf(alt, sizeof(alt), "%s", win_path);
-        size_t n = strlen(alt);
-        if (n >= 4) {
-            alt[n - 3] = 'o';
-            alt[n - 2] = 'g';
-            alt[n - 1] = 'g';
-        }
-        char *p = resolve_asset(s->addon_root, alt);
-        if (path_exists(p))
-            return p;
-        free(p);
-    }
     return scene_resolve_asset(s, win_path);
 }
 

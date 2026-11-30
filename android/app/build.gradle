@@ -73,9 +73,9 @@ android {
 tasks.register('syncAddonAssets', Copy) {
     from file('../../addon')
     into layout.buildDirectory.dir('generated/addon-assets/addon')
-    // Generated OGGs and addon artwork are small; do not copy local editor
-    // droppings if any appear in the addon tree.
+    // Only project-made files live in addon/; skip docs and editor droppings.
     exclude '**/.DS_Store'
+    exclude 'README.md'
 }
 
 tasks.named('preBuild').configure { dependsOn 'syncAddonAssets' }

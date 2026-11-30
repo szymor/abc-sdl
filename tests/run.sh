@@ -353,14 +353,14 @@ EOF
 ABC_DEBUG=1 SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy "$BIN" \
     --data "$DATA" --addon "$ROOT/addon" \
     --script "$TMP/iglo-letter.txt" > "$TMP/iglo-letter.log" 2>&1
-grep -q "IGLO hover hotspot: .*sound=46H.WAV" "$TMP/iglo-letter.log"
+grep -q "IGLO hotspot at 148,48 .*sound=3046/rzecz" "$TMP/iglo-letter.log"
 grep -q "audio cue (0.3 s)" "$TMP/iglo-letter.log"
 grep -q "scene=3046" "$TMP/iglo-letter.log"
-if cmp -s "$TMP/iglo-letter-rest.png" "$TMP/iglo-letter-hover.png"; then
-    echo "IGLO hover image did not appear" >&2
+if ! cmp -s "$TMP/iglo-letter-rest.png" "$TMP/iglo-letter-hover.png"; then
+    echo "IGLO hotspot changed the picture (no hover art is shipped)" >&2
     exit 1
 fi
-echo "   addon IGLO image and hover cue appear; clicking opens word 3046"
+echo "   invisible IGLO hotspot plays the disc's hover cue; clicking opens word 3046"
 
 echo "== addon fallback"
 cat > "$TMP/addon.txt" <<'EOF'
@@ -372,11 +372,15 @@ dump
 EOF
 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute \
     --script "$TMP/addon.txt" > "$TMP/addon.log" 2>&1
-grep -q "scene=3046 .*video=1" "$TMP/addon.log"
-SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --addon "$ROOT/addon" --mute \
+grep -q "scene=3046 .*video=0" "$TMP/addon.log"
+# Exercise the fallback with a throw-away addon built from the user's own
+# disc (never committed): any disc clip stands in for the missing photo.
+mkdir -p "$TMP/addon/AVI"
+cp "$(find "$DATA" -maxdepth 2 -iname '9_2.avi' | head -n1)" "$TMP/addon/AVI/46_2.AVI"
+SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --addon "$TMP/addon" --mute \
     --script "$TMP/addon.txt" > "$TMP/addon2.log" 2>&1
 grep -q "scene=3046 .*video=1" "$TMP/addon2.log"
-echo "   missing IGLO photo is supplied by the default/configured addon"
+echo "   IGLO photo button is off without the clip; an addon clip enables it"
 
 echo "== word screen hover overlays"
 cat > "$TMP/wordhover.txt" <<EOF

@@ -152,12 +152,14 @@ final class ContentStore {
     }
 
     /**
-     * The small add-on (IGLO artwork, its WAV, and the pre-rendered MIDI
-     * OGGs) is embedded in the APK.  Refresh the private copy so an upgraded
-     * APK always wins over files from an older install.
+     * The add-on tree bundled in the APK holds only project-made files, never
+     * game data.  Replace the private copy completely so files dropped from
+     * the APK (older builds shipped MIDI renders and disc-derived artwork)
+     * are removed on upgrade.
      */
     static void ensureBundledAddon(Context context) {
         File dest = addonDir(context);
+        deleteRecursive(dest);
         if (!dest.exists() && !dest.mkdirs()) {
             return;
         }

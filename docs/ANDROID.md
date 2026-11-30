@@ -6,9 +6,10 @@ selects the `abc/` folder extracted from their own CD; the app copies it into
 private app storage and the native engine then reads ordinary filesystem
 paths.
 
-The add-on data (`addon/`: IGLO hover artwork/WAV, the IGLO photo, and the
-pre-rendered MIDI OGGs) is embedded in the APK.  The app refreshes its private
-copy every time the game starts; there is no add-on folder picker.
+The `addon/` tree is embedded in the APK and replaces the private copy every
+time the game starts; there is no add-on folder picker.  It may hold only
+project-made files (currently none); everything derived from the disc is read
+from the user's own `abc/` folder at run time.
 
 ---
 
@@ -132,20 +133,11 @@ Useful scene IDs: `1001` train, `2001` letter A, `3016` CYMBALKI word,
 
 ## MIDI music
 
-Android does not build FluidSynth.  `tools/render_midi.py` renders the 16
-original MIDI files to `addon/MIDI/*.ogg` using FluidSynth on the development
-machine:
-
-```bash
-python3 tools/render_midi.py \
-  --abc docs/abc-re/abc \
-  --addon addon \
-  --soundfont /usr/share/soundfonts/FluidR3_GM.sf2
-```
-
-The game prefers `addon/MIDI/<name>.ogg` over `abc/MIDI/<name>.MID`.  If the
-OGGs are missing, Android runs without background music; speech and SFX still
-work.  Desktop still uses FluidSynth when the playlists point at `.mid` files.
+Android currently has no background music.  Desktop plays the disc's `.MID`
+files through FluidSynth; that is being replaced by a vendored OPL3 FM
+synthesizer that will run on every platform (see `docs/REPAIR_PLAN.md`, R2).
+Pre-rendered OGGs are no longer used: they are derivatives of the original
+music.  Speech and SFX work as before.
 
 ## UI and touch controls
 
@@ -173,20 +165,5 @@ work.  Desktop still uses FluidSynth when the playlists point at `.mid` files.
 
 The original CD data is © 1996 OPTIMUS NEXUS / “WiT & Luk”.  It is not part of
 the APK and must be supplied by the user from their own disc.  Do not publish
-a build that bundles `abc/` unless you have the necessary rights.  The bundled
-`addon/` is small, is embedded in the APK, and supplies the IGLO material and
-the rendered MIDI tracks; review its distribution separately if you publish
-the app.
-
-## Known limitations
-
-* The content folder must be already extracted (`abc/`); the app does not read
-  `ABC.mdf` directly.
-* Android 9 and older cannot save exported images to the public Pictures
-  collection without additional storage permission; they are written to the
-  app's external Pictures directory instead.
-* Activity state is not serialized.  If Android kills the process during a
-  game, the app starts again at the splash/train; completed data is not lost
-  because no progress is stored.
-* There is no in-game content manager after the first run.  To replace the
-  imported CD data, clear the app's storage and import it again.
+a build that bundles `abc/` or anything derived from it.  The port's own code
+is MIT-licensed (see `LICENSE`).

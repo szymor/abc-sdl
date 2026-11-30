@@ -1,5 +1,5 @@
 #include "scene.h"
-#include "cursors_data.h"
+#include "ne.h"
 #include "font.h"
 #include "util.h"
 
@@ -31,34 +31,53 @@ char *scene_resolve_asset(Scene *s, const char *win_path)
     return resolve_asset_fallback(s->data_root, s->addon_root, win_path);
 }
 
-static SDL_Cursor *g_cursor_cache[32];
+/* Cursors are read from the user's ABC.EXE (RT_GROUP_CURSOR resources such
+   as PEDZEL) the first time a scene asks for them. */
+typedef struct {
+    char name[16];
+    SDL_Cursor *cursor;
+} CursorCacheEntry;
 
+static CursorCacheEntry g_cursor_cache[32];
+static int g_cursor_cache_n;
 
-static SDL_Cursor *cursor_get(const char *name)
+static SDL_Cursor *cursor_get(const char *data_root, const char *name)
 {
-    for (int i = 0; i < abc_cursor_count && i < 32; i++) {
-        if (strcasecmp(abc_cursors[i].name, name) != 0)
-            continue;
-        if (!g_cursor_cache[i]) {
-            const AbcCursorDef *d = &abc_cursors[i];
-            g_cursor_cache[i] = SDL_CreateCursor(d->data, d->mask, d->w, d->h,
-                                                 d->hot_x, d->hot_y);
-            if (g_cursor_cache[i] && getenv("ABC_DEBUG"))
-                log_info("cursor %s installed", d->name);
-        }
-        return g_cursor_cache[i];
-    }
-    return NULL;
+    for (int i = 0; i < g_cursor_cache_n; i++)
+        if (strcasecmp(g_cursor_cache[i].name, name) == 0)
+            return g_cursor_cache[i].cursor;
+    if (g_cursor_cache_n >= 32)
+        return NULL;
+
+    SDL_Cursor *cursor = NULL;
+    char *exe_path = resolve_asset(data_root, "ABC.EXE");
+    size_t len = 0;
+    unsigned char *exe = path_exists(exe_path) ? read_file(exe_path, &len) : NULL;
+    NeCursor c;
+    if (!exe)
+        log_warn("cursor %s: cannot read %s", name, exe_path);
+    else if (ne_load_cursor(exe, len, name, &c))
+        cursor = SDL_CreateCursor(c.data, c.mask, c.w, c.h, c.hot_x, c.hot_y);
+    free(exe);
+    free(exe_path);
+    if (cursor && getenv("ABC_DEBUG"))
+        log_info("cursor %s installed", name);
+
+    /* Cache failures too, so a missing EXE is reported once. */
+    CursorCacheEntry *e = &g_cursor_cache[g_cursor_cache_n++];
+    snprintf(e->name, sizeof(e->name), "%s", name);
+    e->cursor = cursor;
+    return cursor;
 }
 
 void scene_shutdown_cursors(void)
 {
-    for (int i = 0; i < 32; i++) {
-        if (g_cursor_cache[i]) {
-            SDL_DestroyCursor(g_cursor_cache[i]);
-            g_cursor_cache[i] = NULL;
-        }
+    for (int i = 0; i < g_cursor_cache_n; i++) {
+        if (g_cursor_cache[i].cursor)
+            SDL_DestroyCursor(g_cursor_cache[i].cursor);
+        g_cursor_cache[i].cursor = NULL;
     }
+    g_cursor_cache_n = 0;
 }
 
 static void scene_apply_cursor(Scene *s)
@@ -73,7 +92,8 @@ static void scene_apply_cursor(Scene *s)
             want = "PEDZEL";
     }
     if (want) {
-        SDL_SetCursor(cursor_get(want));
+        SDL_Cursor *cur = cursor_get(s->data_root, want);
+        SDL_SetCursor(cur ? cur : SDL_GetDefaultCursor());
     } else {
         /* In SDL3 SDL_SetCursor(NULL) only forces a redraw of the current
            cursor; it does not restore the system arrow. */
@@ -342,17 +362,6 @@ static SDL_Texture *texture_from_surface(SDL_Renderer *r, SDL_Surface *surf, int
     SDL_DestroySurface(rgba);
     if (tex)
         SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-    return tex;
-}
-
-static SDL_Texture *load_bmp_texture_file(SDL_Renderer *r, const char *path, int *w, int *h)
-{
-    SDL_Surface *surf = SDL_LoadBMP(path);
-    if (!surf)
-        return NULL;
-    bool magenta = false;
-    SDL_Texture *tex = texture_from_surface(r, surf, w, h, &magenta, false, false);
-    SDL_DestroySurface(surf);
     return tex;
 }
 
@@ -1041,13 +1050,48 @@ static void load_comp(Scene *s, Comp *c)
     }
 }
 
-static void add_iglo_hotspot(Scene *s, const char *path,
-                             const char *data_root, const char *addon_root)
+/* Find a component by name in a parsed DFM tree. */
+static const DfmComponent *dfm_find_named(const DfmComponent *c, const char *name)
 {
-    int w = 0, h = 0;
-    SDL_Texture *tex = load_bmp_texture_file(s->renderer, path, &w, &h);
-    if (!tex)
-        return;
+    if (c->name && str_ieq(c->name, name))
+        return c;
+    for (int i = 0; i < c->nchildren; i++) {
+        const DfmComponent *f = dfm_find_named(c->children[i], name);
+        if (f)
+            return f;
+    }
+    return NULL;
+}
+
+/* IGLO hover cue: the embedded _WaveAbnormal of the IGLO word-screen object
+   (scene 3046, component "rzecz"), read from the user's disc. */
+static MIX_Audio *load_iglo_hover_wave(const char *data_root)
+{
+    MIX_Audio *a = NULL;
+    char *path = resolve_asset(data_root, "frm/3046.FRM");
+    size_t len = 0;
+    unsigned char *buf = path_exists(path) ? read_file(path, &len) : NULL;
+    if (buf) {
+        int n = 0;
+        DfmComponent **recs = dfm_parse(buf, len, &n);
+        for (int i = 0; recs && i < n && !a; i++) {
+            const DfmComponent *c = dfm_find_named(recs[i], "rzecz");
+            if (c)
+                a = wave_blob(dfm_prop(c, "_WaveAbnormal.Data"));
+        }
+        dfm_free(recs, n);
+        free(buf);
+    }
+    free(path);
+    return a;
+}
+
+/* Port fix (IGLO reachable): an invisible hotspot over the igloo baked into
+   the I letter playground (2009) that opens IGLO (3046).  The previous
+   hand-edited hover artwork was derived from the disc and is no longer
+   shipped, so hovering shows no picture change; it only plays the cue. */
+static void add_iglo_hotspot(Scene *s, const char *data_root)
+{
     s->comps = xrealloc(s->comps, (size_t)(s->ncomps + 1) * sizeof(Comp));
     Comp *c = &s->comps[s->ncomps++];
     memset(c, 0, sizeof(*c));
@@ -1055,42 +1099,26 @@ static void add_iglo_hotspot(Scene *s, const char *path,
     c->cls = CC_ZAMIEN;
     c->left = c->home_left = 148;
     c->top = c->home_top = 48;
-    c->width = w;
-    c->height = h;
+    c->width = 187;
+    c->height = 115;
     c->visible = c->visible0 = true;
     c->enabled = true;
-    c->autosize = true;
     c->normal = -2;
-    c->abnormal = 1;
+    c->abnormal = -2;
     c->state = ST_NORMAL;
     c->move_to_normal = true;
     c->move_to_abnormal = true;
     c->modal_set = true;
     c->modal_result = 3046;
     c->auto_click_exit = true;
-    c->tex = tex;
-    c->tex_w = c->frame_w = w;
-    c->tex_h = c->frame_h = h;
-    c->frame_count = 1;
     c->src = NULL;
 
-    /* Match the hover cue of the IGLO word-screen object (3046 / rzecz):
-       use the same embedded abnormal wave. */
-    char *sp = resolve_asset_fallback(data_root, addon_root, "WAV/46H.WAV");
-    if (path_exists(sp)) {
-        size_t sound_len = 0;
-        unsigned char *sound = read_file(sp, &sound_len);
-        if (sound) {
-            c->wav_abnormal = audio_load_mem(sound, (int)sound_len);
-            c->autoplay_abnormal = (c->wav_abnormal != NULL);
-            free(sound);
-        }
-    }
-    free(sp);
+    c->wav_abnormal = load_iglo_hover_wave(data_root);
+    c->autoplay_abnormal = (c->wav_abnormal != NULL);
 
     if (getenv("ABC_DEBUG"))
-        log_info("IGLO hover hotspot: %s at 148,48 (%dx%d, sound=%s)",
-                 path, w, h, c->wav_abnormal ? "46H.WAV" : "none");
+        log_info("IGLO hotspot at 148,48 (187x115, sound=%s)",
+                 c->wav_abnormal ? "3046/rzecz" : "none");
 }
 
 static void set_arrow_click_sound(Scene *s, Comp *c, const char *win_path)
@@ -1224,11 +1252,7 @@ Scene *scene_load(SDL_Renderer *r, const char *data_root, const char *addon_root
     modules_setup(s, data_root);
 
     if (id == 2009) {
-        char *p = resolve_asset_fallback(data_root, addon_root,
-                                         "OVR/2009_IGLO_hover.bmp");
-        if (path_exists(p))
-            add_iglo_hotspot(s, p, data_root, addon_root);
-        free(p);
+        add_iglo_hotspot(s, data_root);
     }
 
     scene_apply_cursor(s);

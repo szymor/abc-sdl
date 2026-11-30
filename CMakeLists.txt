@@ -20,6 +20,7 @@ set(ABC_SOURCES
   src/modules.c
   src/font.c
   src/video.c
+  src/ne.c
   src/platform/platform.c
 )
 
