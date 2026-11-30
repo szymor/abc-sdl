@@ -1,0 +1,77 @@
+# Project plan
+
+This is the living plan required by `docs/PORTING_GUIDELINES.md` §9: owner decisions, milestone
+status, risks, and what was dropped on purpose. Update it in the same commit as any change that
+alters these. The conformance review and repair steps R0–R9 are in
+[`REPAIR_PLAN.md`](REPAIR_PLAN.md).
+
+## Owner decisions (2026-11-30)
+
+| Topic | Decision |
+|---|---|
+| Platforms | Linux, Windows, Android. No macOS, no web. |
+| Fidelity bar | Faithful, with enhancements. Port fixes stay on by default, but each sits behind a switch, and an "original" profile turns them all off for regression runs against the original. |
+| Stack | C17, SDL3, SDL3_mixer, FFmpeg (AVI), a vendored OPL3 emulator. FluidSynth is removed. SDL3_image goes if the minimum SDL3 can save PNGs. |
+| Licence | MIT for the port's code ([`LICENSE`](../LICENSE)). Game content belongs to its owners and is never in the repo or the packages. |
+| Addon | Only project-made files, each with author and licence. Disc-derived material is built from the user's disc at run time. |
+| Music | OPL3 FM emulation (what most period Sound Blaster users heard). |
+
+## Milestones
+
+| # | Milestone | Status |
+|---|---|---|
+| 1 | Skeleton, file access, bitmap decoding | Done (SDL `SDL_LoadBMP`; own checked decoder pending, R5/R6) |
+| 2 | All formats (DFM, NE resources, WAV, MIDI, AVI) | DFM, WAV, AVI done; NE cursor reader done (2026-11-30); no Python-vs-C dump check yet (R6) |
+| 3 | Engine MVP, one screen end to end | Done |
+| 4 | All content | Done: 294 scenes, all modules playable |
+| 5 | Widgets | Done (crayon toolbar, palette, puzzle tray) |
+| 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors not scaled, maze `LIT_*` cursors unused, no settings file, licence notices missing (R5, R6, R9) |
+| 7 | Regression harness against the original | Not started (R8). Self-consistency tests exist in `tests/run.sh`. |
+| R | Repair steps R0–R9 | R0 and R1 in progress (2026-11-30) |
+
+## Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Many game rules come from observation, not code (README "ambiguous data" list, transparency heuristics) | Behaviour may differ from the original in untested paths | R3: trace the rules in `ABC.EXE`, label the evidence |
+| No pixel comparison with the original | Regressions and wrong guesses go unnoticed | R8 harness, using an "original" profile with all port fixes off |
+| Video is timed by the wall clock | A/V drift on slow devices | R4: drive video from the audio clock |
+| Delphi 1 NE decompilation is hard; tool support is uncertain | R3 is slow | Start from DFM event-handler names and strings; trace only the rules the port needs |
+| Android has no music until R2 | Feature regression on Android | R2: vendored OPL3 synth on all platforms |
+| Cursor colours may be inverted: the Win16 XOR bit (1 = white) is passed unchanged as SDL's data bit (1 = black) | Brush cursor drawn in the wrong colours | Check against the original during R5 |
+| The public `latest` release and git history still contain the removed OGG and addon files | Disc-derived content stays downloadable | Owner decides whether to replace the release and rewrite history (R1.5) |
+| Original disc data only exists locally in a file manager Trash folder | Data can be lost on a Trash purge, so tests can't run | Restore the extracted tree outside Trash, or re-extract it with `docs/abc-re/tools/extract_mdf.sh` |
+
+## Dropped on purpose
+
+- CD-drive detection and the 256-colour display check (the original refuses lower depths).
+- The original `ABC.INI` data path (`Glowny=`): still read as a fallback today, to be replaced by a
+  settings file under `SDL_GetPrefPath()` (R6).
+- GDI printing: replaced by PNG export (a port addition).
+- Installer (`INSTALUJ.EXE`), `AUTORUN.EXE`, `DEMO.EXE`, and Video for Windows redistributables
+  (`VFW/`).
+- The pre-rendered MIDI OGGs and disc-derived addon files (2026-11-30).
+
+## Classification of README "Content fidelity" items
+
+The fidelity decision requires every change from the original to be switchable. Each item is
+listed once. "Claimed original" items say they reproduce the original but have no code evidence;
+R3 must confirm or correct them.
+
+**Port fixes (need a switch, on by default):** IGLO navigation and hotspot; word-entry audio not
+cut by the scene change; K/M voice alternation; SOK juice scoring; OWOCE per-item audio; FOKA balls;
+YETI arrows made inactive; clips that are absent or reused get their buttons disabled; TV buttons
+released after playback; finished activity stays on screen (no auto-return); Zgadywanka 1
+per-hotspot cue; Zgadywanka 3 left-first selection; one voice at a time, with the 250 ms pencil
+hover delay; Reset speaks the rules cue; puzzle placement click and final-only congratulation;
+Szczegoly ellipse hit test and cues; Zgadywanka 2–4 cue timing; colouring recolours anti-aliased
+edges; maze goal pictures are not buttons.
+
+**Claimed original, needs evidence (R3):** task cue on entering a game; puzzle board VCL colours and
+grid; transparency (silhouette masks, border-connected black and magenta keys, puzzle corner colour);
+crayon toolbar animation; TELEFON static frame swap; letter-playground hover patch; maze collision
+orientation; layout of `alClient` backgrounds at 640×480; word-screen hover overlays.
+
+**Port additions (marked, may stay on):** ESC back/quit; F11 or Alt+Enter fullscreen; F12
+screenshot; mouse wheel and arrow keys scroll the train; PNG export with toast messages; all touch
+controls; the addon fallback directory.

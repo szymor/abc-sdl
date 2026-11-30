@@ -1,0 +1,223 @@
+# Conformance review against `PORTING_GUIDELINES.md` and repair plan
+
+*Reviewed 2026-11-30 against guidelines version 2026-11-28, at commit `16f05fb` (abc-re submodule
+`2fe4ac1`). Status words: **OK** conforms, **Partial** partly conforms, **Violates** breaks a
+non-optional rule or a clear "never".*
+
+## 0. Decisions the owner has to make first
+
+The guidelines leave these to you. Several repairs below depend on the answers, so record them at
+the top of a project plan (step R0) before the rest starts.
+
+| # | Decision | What the repo implies today | Why it matters |
+|---|---|---|---|
+| D1 | **Target platforms** | Linux, Windows, Android (all in CI and release) | Android stays → keep vendored-source, ranged-read VFS and touch-mapping work in scope. Web is not a target, so §6 "Web" items are skipped. |
+| D2 | **Fidelity bar** | De facto *"faithful, with enhancements"*: README lists ~25 "requested fixes active by default" (IGLO relink, voice alternation, SOK/FOKA scoring, puzzle board colours, anti-alias recolouring, buttons releasing after playback, no auto-return…) | Under the default bar (pixel-identical) almost all of them must become switchable layers that are off by default. Under "enhancements" they may stay on, but must still be isolated and switchable so a regression run against the original is possible (§6 Display, last item). |
+| D3 | **Language / libraries** | C11 + SDL3 + SDL3_image + SDL3_mixer + FFmpeg + FluidSynth (shared libs on desktop) | Decides whether to move to C17, drop SDL3_image/SDL3_mixer, and replace FluidSynth. |
+| D4 | **Licence of the new code** | **No licence file at all**, yet binaries are published as a rolling GitHub release | Blocking for distribution; also needed to check compatibility with FFmpeg/FluidSynth (LGPL) static linking on Android. |
+| D5 | **Addon content provenance** | `addon/` ships an H.264 `46_2.AVI`, a 24-bit `2009_IGLO_hover.bmp`, `46H.WAV`, and 16 OGG renders of the original MIDI | Only material the project created from scratch may stay. Anything derived from the disc (edited art, cut audio, renders) must go (rule 2). Only you know where the AVI/BMP/WAV came from. |
+| D6 | **Music target sound** | FluidSynth + first SoundFont found (search list includes `SC-55` and `Roland_SC-88` SoundFonts) | Choose OPL3 FM ("what users heard") or a GM/GS SoundFont ("what the composer intended") and record it. |
+
+### Answers (2026-11-30)
+
+- **D1 Platforms:** Linux, Windows, Android. No macOS, no web.
+- **D2 Fidelity:** "faithful, with enhancements". The port fixes stay on by default, but each one
+  sits behind a switch, and an "original" profile turns them all off for regression runs (R5, R8).
+- **D3 Stack:** C17 + SDL3 + SDL3_mixer + FFmpeg (for AVI) + a vendored OPL3 emulator.
+  FluidSynth is removed. SDL3_image is removed if the minimum SDL3 version has PNG saving
+  (`SDL_SavePNG`); otherwise it stays for the PNG export only. If SDL3_mixer can't report the
+  sample frames played on a track (needed for R4), only the video soundtrack moves to a plain
+  `SDL_AudioStream`.
+- **D4 Licence:** MIT for the new code.
+- **D5 Addon provenance:**
+  - `46_2.AVI` is a Wikimedia Commons photo ("Un igloo ma non siamo in alaska…", from Panoramio)
+    put into a frame taken from one of the disc's films. The frame is disc material, so this file
+    can't ship as it is.
+  - `2009_IGLO_hover.bmp` is disc art edited in GIMP. Derived, so it must be removed.
+  - `46H.WAV` appears to be taken straight from the disc. Derived, so it must be removed.
+- **D6 Music:** OPL3 FM emulation.
+
+## 1. Findings by non-optional rule
+
+| Rule | Status | Evidence |
+|---|---|---|
+| 1 Existing engine first | **Partial** | No record that ScummVM or Delphi-DFM tools were checked. Engine is data-driven over DFM (good, §1.3). |
+| 2 Never commit/ship assets | **Violates** | `addon/MIDI/*.ogg` (renders of copyrighted MIDI, shipped in the APK and releases; §6 Music says never); `addon/AVI`, `addon/OVR`, `addon/WAV` of unknown provenance (D5); `src/cursors_data.h` holds cursor bitmaps extracted from `ABC.EXE` (§1.4: load them from the user's EXE at run time); `docs/abc-re/docs/images/*.png` are screenshots of the original committed to the RE repo; `.gitignore` explicitly whitelists `docs/**/*.png`. |
+| 3 Rules, not translated code | **OK** | No decompiled code translated; RE spec is written prose. |
+| 4 Evidence labels | **Partial** | abc-re spec says "observed under Wine" in places, but most claims carry no label and no code address. README "Content fidelity" mixes data facts, observations and wishes without saying which is which. |
+| 5 Code/data define behaviour | **Violates** | README: "Where the original data is ambiguous, the port uses the observable behaviour" (Zgadywanka 1–4, Skladanka, Puzzle, Szczegoly). abc-re states several rules "were not decompiled" (`04-components.md:174,183,299`, `07-reimplementation.md:224` — "calibrate"). Transparency handling in `src/scene.c:200-345` is a set of heuristics (colour-distance ≤64 flood fills, border-connected black/magenta keys) instead of the VCL `TBitmap.Transparent`/`TransparentColor` rule. |
+| 6 Format solved = consumes every byte, two readers agree | **Partial** | `dfm.c` and `abc-re/tools/dfm.py` exist, but there is no canonical dump and no `cmp` between them; `--validate` only prints counts. `dfm.c:24` silently clamps over-long reads instead of failing. BMPs are read with `SDL_LoadBMP` plus a palette-padding retry, not a checked decoder. |
+| 7 Logical resolution, indexed framebuffer, scale on presentation | **Partial** | 640×480 canvas and letterbox OK. But canvas is ARGB8888, bitmaps converted to RGBA at load (palette indices lost); non-integer scaling with NEAREST (uneven pixels), no integer/smooth option; video scaled with LINEAR (`video.c:329`); hand-rolled `fit_rect`/`map_mouse` mixes window-pixel size with window-point event coordinates (wrong on HiDPI). Whether the title uses one global palette has not been recorded. |
+| 8 Audio clock is master | **Violates** | `video.c:337-361` schedules frames from `SDL_GetTicks()` wall time and the audio is started separately; when late, `next_ms = now` (picture drifts rather than following audio). |
+| 9 Original input first, conveniences marked | **Partial** | ESC/F11/F12 not marked as port additions; touch "reveal-first" and train drag live partly in the core (`modules.c:1314,1407-1480`, `scene_touch_reveal`) rather than mapped in the front end; pencil hover hint delayed 250 ms (port choice, not labelled). |
+| 10 Milestones end with comparison against original | **Violates** | `tests/run.sh` checks the port against itself (state changes, `cmp` between two port shots). No screenshot comparison with the original under Wine, no masks, no diff report. |
+| 11 Specs/notes alongside code, reproducible | **Partial** | abc-re has reproducible tools (MDF→ISO→tree, dumps). Missing: plan with status table + risks list, list of dropped features, evidence-labelled RE notes for the EXE, `CLAUDE.md`. README "Next milestones" is stale (IGLO hover already done). |
+
+## 2. Other findings by section
+
+**§2 Inventory** — OK: manifest/asset catalogue in abc-re, codepage handled. Missing: pressing/version
+record (volume label, EXE version, hashes) in one place; per-file explanation of the WAV/MIDI orphans
+listed in `assets.json` (check against EXE strings, §7).
+
+**§3 Reading the disc** — Partial: only an extracted directory is supported; no ISO back end. Data
+path search falls back to the original's `ABC.INI` `Glowny=` key and to `docs/abc-re/abc`
+(`main.c:55-114`); guidelines say drop the original INI path and remember the chosen path in a
+settings file under `SDL_GetPrefPath()` with a file dialog on first run. Android copies the whole
+tree into app storage (allowed as fallback; a seekable image read is preferred).
+
+**§4 Static analysis** — Violates in spirit: the EXE (Delphi 1, NE) has not been analysed for the
+component classes' event handlers (`TSprawdzanie`, `TMapowanie`, `TLabirynt`, `_Obl*` geometry,
+Zgadywanka scoring). Timer constants are used at nominal values; the 55 ms Win3.x tick is not
+considered.
+
+**§5 Dynamic analysis** — Partial: Wine harness exists (`abc_run.py`, 24-bit X + colour patch).
+Known Wine differences and the effect of the one-byte patch are not listed as masks; no second oracle.
+
+**§6 Architecture**
+- Build: `-Wall -Wextra -Wno-unused-parameter`; missing `-Wpedantic -Wshadow`; `C_EXTENSIONS ON`.
+  Shared SDL3_image/SDL3_mixer/FluidSynth/FFmpeg on desktop, not vendored.
+- No headless core: one executable, `--validate` still initialises SDL video/window. No tool
+  executable, no viewer mode (show any bitmap/animation by name).
+- Main loop is non-blocking per frame (good for Android) but not SDL main callbacks; the script
+  runner blocks with `SDL_Delay` on real time.
+- Cursors: monochrome `SDL_CreateCursor` not scaled with the presentation (tiny at 2–3×);
+  AND=1/XOR=1 inversion not verified; maze `LIT_*` cursors unused (sprite instead); data embedded in
+  repo.
+- MIDI: FluidSynth shared library desktop-only; Android plays the shipped OGG renders instead
+  (per-platform divergence and a rule-2 violation). Soundfont search includes SC-55/SC-88 dumps.
+- Random: `srand(SDL_GetTicks())` + `rand()` (`audio.c:50,233`); the original's generator (Delphi
+  `Random`/`RandSeed`) not reproduced; no fixed-seed mode.
+- Text: 5×7 ASCII toast font for port messages ("ZAPISANO OBRAZ…") — a port addition, should be marked.
+
+**§8 Testing** — Partial: layer 3 (headless scripted screens) exists. Missing layer 1 (Python vs C
+dump `cmp`, BMP pixels vs Pillow), layer 2 as a dedicated self-test, layer 4 (virtual clock, fixed
+seed: current `wait` sleeps in real time), layer 5 (regression vs original), one `tools/check`
+command, ASan/UBSan, fuzzing of `dfm.c`.
+
+**§9 Process/packaging** — No licence; no third-party licence notices in packages (FFmpeg, SDL,
+FluidSynth, any SoundFont); release currently bundles the OGG renders. No statement in packages that
+content belongs to its owners (README only).
+
+## 3. Repair plan
+
+Ordered by risk. Each step ends with its own check, per rule 10.
+
+### R0 — Record decisions (blocking, ½ day)
+Answer D1–D6, write `docs/PLAN.md` with: decisions, milestone status table, risks list, "dropped on
+purpose" list (CD check, `ABC.INI` data path, GDI printing, 256-colour check, installer), and the
+classification of every README "Content fidelity" item as *original*, *port fix (switchable)* or
+*port addition*. Add `LICENSE` (D4). Add `CLAUDE.md` pointing to the guidelines, specs, plan and
+commands. Fix stale README milestones.
+
+*Status 2026-11-30: done. Added `docs/PLAN.md`, `LICENSE` (MIT) and `CLAUDE.md`; fixed the README.*
+
+### R1 — Remove committed/shipped original-derived material (urgent)
+
+*Status 2026-11-30:*
+- *Steps 1–4 are done in the working tree:*
+  - *The OGGs, the three addon files, `cursors_data.h`, `extract_cursors.py` and `render_midi.py`
+    are removed.*
+  - *Cursors are read from the user's `ABC.EXE` by `src/ne.c`. All 13 are byte-identical to the
+    old header.*
+  - *The IGLO hover cue is read from `3046.FRM`.*
+  - *Android deletes its old bundled addon on upgrade.*
+  - *The abc-re screenshots are removed, and the `.gitignore` PNG whitelist is gone.*
+- *Not done yet:*
+  - *Step 2's photo compositing still needs the Commons photo and the source film and frame.*
+  - *Step 5 (the release) and an optional history rewrite in both repos wait for the owner.*
+1. Delete `addon/MIDI/*.ogg` from the repo and from APK/desktop packaging; stop the release job from
+   publishing them. Keep `tools/render_midi.py` only as a local dev aid, or delete it.
+2. Following D5, remove all three addon files and build the same results from the user's disc at
+   run time:
+   - `46H.WAV`: find the disc file it was copied from (hash match), then point the IGLO hover cue
+     at that file through a small alias table in code.
+   - `2009_IGLO_hover.bmp`: write the GIMP edit down as a recipe (source bitmap, crop, offsets,
+     pixel or palette operations) and apply it in code to the user's disc art. If the edit can't be
+     written down, drop the hover art and keep only the hotspot.
+   - `46_2.AVI`: ship only the Commons photo, with its author, licence and source URL in
+     `addon/README.md`. Check that file's licence; Panoramio uploads are usually CC BY-SA 3.0,
+     which requires attribution and share-alike for the photo, not for the MIT code. At run time,
+     take the frame from the disc film, composite the photo into it and show it as a still. Drop
+     the H.264 AVI.
+   - If any source is missing from the user's disc, turn off the IGLO enhancement and log that it
+     is off.
+3. Replace `src/cursors_data.h` with a run-time NE resource reader (`RT_CURSOR`/`RT_GROUP_CURSOR`
+   from the user's `ABC.EXE`); delete the header and `tools/extract_cursors.py`.
+4. Remove `docs/abc-re/docs/images/*.png` from abc-re (and consider rewriting its history, since the
+   repo is public); drop `!docs/**/*.png` from `.gitignore`.
+5. Rewrite the published `latest` release without the OGGs.
+*Check:* `git ls-files` contains no media derived from the disc; a release archive contains none.
+
+### R2 — Music without renders (depends on D3, D6)
+D6 is OPL3 FM. Vendor an OPL3 emulator as source behind a small synth interface (note on/off,
+controller, program, render N frames). ymfm (BSD-3) is the light choice; libADLMIDI on Nuked-OPL3
+(LGPL) has ready GM banks but is LGPL and heavier. Write one MIDI sequencer in the port, the same on
+all platforms, and render into an SDL audio stream. Remove FluidSynth and the SoundFont search.
+Choose an instrument bank whose origin and licence are clear, ideally the Windows 3.x FM driver
+patch set if one with clear provenance exists, and record the choice. Play only the base-level
+channels 13–16 of MPC dual-format files. Reproduce the playlist rule from the `TRandomMediaPlayer`
+code, not by assumption. Optional port addition: a setting for the user's own `.sf2` later.
+*Check:* event-stream dump vs Python `mido` for all 16 MIDI files.
+
+### R3 — Static analysis of `ABC.EXE` for the unexplained rules
+Set up Ghidra for Delphi 1 NE (check whether IDR/other Delphi tools support Delphi 1; use the DFM
+event-handler names to find methods). Trace and write down, with `segment:offset` + NE segment:
+VCL bitmap transparency, `TSprawdzanie` counting, `_Obl*` geometry, Zgadywanka 1–4 and Skladanka
+scoring, `TMapowanie`, `TLabirynt` collision, `TWysunBMP` timing, `TRandomMediaPlayer`, cursor
+selection, `Random` seeding. Label each rule in abc-re with its evidence. Re-label every README
+behaviour claim. Fix code that disagrees, replacing heuristics in `scene.c:200-345` with the traced
+rule.
+*Check:* each rule has code evidence and a matching Wine observation.
+
+### R4 — Video on the audio clock
+Derive the current frame from audio actually played (`submitted − queued − latency`), continue on
+wall time after audio drains, pause freezes the clock; never skip frames in picture state. Use
+nearest scaling, or native size if the `TEkran` rect equals the clip size.
+*Check:* scripted playback with a fake slow frame shows no drift; frame hashes vs a Python/ffmpeg
+reference.
+
+### R5 — Display and input fidelity
+Decide indexed vs RGBA from a palette hash over all bitmaps (record the result). If one palette:
+own RLE8/8-bit DIB decoder (checked against Pillow) into an indexed 640×480 framebuffer, convert
+at presentation. Switch to `SDL_SetRenderLogicalPresentation` with integer and smooth options and
+`SDL_ConvertEventToRenderCoordinates`. Draw cursors into the frame (scales with the picture, keeps
+inversion) and use the `LIT_*` cursors in the maze if the code says so. Move touch-specific
+behaviour out of `modules.c`/`scene.c` into the front end mapping. Mark ESC/F11/F12/toasts as port
+additions. Move every D2 "port fix" behind a switch (off by default under the default bar).
+
+### R6 — Core/tool split and formats cross-check
+Split the CMake build into a headless `abc_core` library (util, dfm, NE resource reader, BMP/WAV
+readers) and the player; add `abc-tool` with `dump-scene`, `dump-bmp`, `dump-cursor`,
+`self-test`. Emit a canonical DFM dump from both `dfm.c` and `abc-re/tools/dfm.py` and `cmp` over all
+294 scenes; BMP pixels vs Pillow. Make readers fail with a message on truncation (no silent
+clamp). *Stack note (D3 decided, see §0):* the code uses SDL3_image only for `IMG_SavePNG`; core SDL
+`SDL_LoadBMP` does the decoding. SDL3_mixer is used throughout for one-shots, speech/SFX tracks and
+the video soundtrack, and is not a guideline violation. FluidSynth goes away with D6. The only
+changes the guidelines require are: an indexed framebuffer (core SDL `SDL_LoadBMP` already returns
+INDEX8 surfaces), a bitmap decoder that can be checked byte for byte (rule 6), and audio-clock
+access for R4. Add an ISO 9660 back end (and remember the path under `SDL_GetPrefPath()`, with file dialog
+on first run); drop the `ABC.INI` and `docs/abc-re/abc` fallbacks from release builds. Add a viewer
+mode. Compile with `-Wpedantic -Wshadow`, C17, extensions off.
+
+### R7 — Deterministic, layered tests
+Virtual clock and fixed seed test mode (script `wait` advances virtual time, no sleeping);
+reproduce Delphi's `Random` generator. One `tools/check` running: format cross-check, self-test,
+screen scripts, under ASan/UBSan. Add a libFuzzer target for `dfm_parse` and the BMP reader.
+
+### R8 — Regression against the original
+Named screen list; script the Wine harness to reach each screen by matching content; compare the
+client area with the port's (cursor hidden both sides); masks for Wine-only and patch-induced
+differences; report + diff images; a deliberately wrong shot must fail. Screenshots stay
+uncommitted. Run after every later milestone.
+
+### R9 — Packaging and licences
+Add third-party notices (SDL, FFmpeg configuration, synth, SoundFont) and a "content belongs to its
+owners; no game data included" note to every package. Optionally build SDL statically / vendor
+dependencies on desktop to match Android.
+
+## 4. Feedback for the guidelines file
+- §8 item 4 lists MS C and Borland C `rand()`; this title is Delphi 1, whose `Random` uses
+  `RandSeed := RandSeed * $08088405 + 1` *(general knowledge, verify against `ABC.EXE`)*. Worth
+  adding once confirmed.
+- §10 "Other engines" mentions Delphi 1 but not that its forms are DFM (`TPF0`) resources; that is
+  the "engine plus data file" case and could be noted.
