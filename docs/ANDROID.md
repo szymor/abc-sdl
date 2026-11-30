@@ -70,18 +70,19 @@ the signing configuration before publishing.
 
 ## Launcher icon
 
-The launcher icon is the train from the original `ABC.EXE` (`MAINICON`,
-32×32, 16 colours), saved as `android/icon/ic_launcher_32.png`.  Legacy
-density-specific icons and the adaptive foreground are generated from it with
-nearest-neighbour scaling:
+The launcher icon is project-made: three toy letter blocks, A, B and C, drawn
+from simple shapes by `tools/make_android_icon.py` (no font, no game data).
+The script writes the legacy density-specific icons and the adaptive
+foreground:
 
 ```bash
 python3 tools/make_android_icon.py
 ```
 
-The adaptive icon uses a white background (`res/values/colors.xml`); the
-foreground removes only the border-connected white of the source icon so the
-train remains crisp inside Android's circular safe zone.
+The adaptive icon's background is the light blue in `res/values/colors.xml`,
+the same colour the script uses for the legacy icons; the blocks stay inside
+Android's circular safe zone.  (An earlier icon was the train from `ABC.EXE`;
+it was disc-derived and has been replaced.)
 
 ## First run: importing the CD data
 

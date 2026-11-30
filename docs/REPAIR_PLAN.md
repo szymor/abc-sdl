@@ -135,9 +135,9 @@ commands. Fix stale README milestones.
     owner did. The needle is mapped onto the scene needle's exact shape and sampled only between
     its black outlines, so no background shows beside it. About 61% of pixels are identical to the
     removed BMP; the rest are along outlines, where GIMP interpolated while scaling.*
-  - *Missed by the first pass: the Android launcher icons (`android/icon/ic_launcher_32.png` and
-    `android/app/src/main/res/mipmap-*/`) are made from the `ABC.EXE` MAINICON by
-    `tools/make_android_icon.py`, so they are disc-derived. They need a project-made icon.*
+  - *Missed by the first pass: the Android launcher icons were made from the `ABC.EXE` MAINICON.
+    Fixed (2026-11-30): `tools/make_android_icon.py` now draws a project-made icon (A, B, C
+    letter blocks) from shapes, and `android/icon/ic_launcher_32.png` is removed.*
   - *Step 5 (the release) and an optional history rewrite in both repos wait for the owner.*
 1. Delete `addon/MIDI/*.ogg` from the repo and from APK/desktop packaging; stop the release job from
    publishing them. Keep `tools/render_midi.py` only as a local dev aid, or delete it.

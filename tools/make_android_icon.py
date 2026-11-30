@@ -1,101 +1,101 @@
 #!/usr/bin/env python3
-"""Generate Android launcher icons from the original ABC train icon.
+"""Generate the Android launcher icons.
 
-The source is the 32x32, 16-colour MAINICON resource from the game's
-ABC.EXE, extracted with wrestool/icotool and saved as
-android/icon/ic_launcher_32.png.  Legacy launcher icons keep its white
-background; the adaptive foreground removes that background so the icon
-sits on the white adaptive background without a visible white square.
+The icon is project-made: three toy letter blocks, A, B and C, drawn
+entirely by this script from simple shapes (no font, no game data).  It
+replaces an earlier icon made from the game's ABC.EXE, which was disc-derived
+(docs/PORTING_GUIDELINES.md rule 2).
 
-Run from anywhere:
+Everything is drawn at 8x the target size and downsampled, so the output only
+depends on Pillow.  Run from anywhere:
 
     python3 tools/make_android_icon.py
 """
 
-from collections import deque
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "android/icon/ic_launcher_32.png"
 RES = ROOT / "android/app/src/main/res"
 
-LEGACY_SIZES = {
-    "mdpi": 48,
-    "hdpi": 72,
-    "xhdpi": 96,
-    "xxhdpi": 144,
-    "xxxhdpi": 192,
-}
-
-# Adaptive icons are 108x108 dp; keep the artwork inside the circular safe
-# zone (about 66 dp) so launcher masks cannot clip the train.
-ADAPTIVE_SIZES = {
-    "mdpi": 108,
-    "hdpi": 162,
-    "xhdpi": 216,
-    "xxhdpi": 324,
-    "xxxhdpi": 432,
-}
+LEGACY_SIZES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+# Adaptive icons are 108x108 dp; launcher masks may clip anything outside the
+# central 66 dp circle, so the blocks stay inside it.
+ADAPTIVE_SIZES = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
 SAFE_CONTENT = 66 / 108
 
+BACKGROUND = (223, 241, 255)  # also android/app/src/main/res/values/colors.xml
+OUTLINE = (40, 44, 70)
+LETTER = (255, 255, 255)
+# (face colour, letter, centre x, centre y) on a 100x100 design grid.
+# Drawn in this order: B sits on top of A and C.
+BLOCKS = [
+    ((228, 64, 60), "A", 28, 66),
+    ((60, 130, 220), "C", 72, 66),
+    ((250, 190, 40), "B", 50, 31),
+]
+BLOCK = 40  # block edge on the design grid
+SS = 8      # supersampling factor
 
-def nearest(image: Image.Image, size: int) -> Image.Image:
-    return image.resize((size, size), Image.Resampling.NEAREST)
+
+def draw_letter(d: ImageDraw.ImageDraw, ch: str, cx: float, cy: float, s: float,
+                face: tuple) -> None:
+    """Draw a bold geometric letter centred at (cx, cy); s = design unit."""
+    w = 5.5 * s  # stroke width
+    h = 12 * s   # half height
+    col = LETTER
+    if ch == "A":
+        top = (cx, cy - h)
+        d.line([(cx - 9 * s, cy + h), top, (cx + 9 * s, cy + h)], fill=col, width=round(w), joint="curve")
+        d.line([(cx - 5 * s, cy + 3.5 * s), (cx + 5 * s, cy + 3.5 * s)], fill=col, width=round(w * 0.8))
+    elif ch == "B":
+        # Two filled bowls (rectangle + right half ellipse) with their
+        # counters cut out in the block colour, so all strokes meet cleanly.
+        xl, xm = cx - 8 * s, cx + 1 * s
+        yt, ym, yb = cy - h - w / 2, cy - 0.5 * s, cy + h + w / 2
+        for (ya, yz, grow) in ((yt, ym + w / 2, 0.0), (ym - w / 2, yb, 1.0 * s)):
+            r = (yz - ya) / 2
+            d.rectangle([xl, ya, xm, yz], fill=col)
+            d.pieslice([xm - r - grow, ya, xm + r + grow, yz], -90, 90, fill=col)
+            ia, iz = ya + w, yz - w
+            ir = (iz - ia) / 2
+            d.rectangle([xl + w, ia, xm, iz], fill=face)
+            d.pieslice([xm - ir - grow, ia, xm + ir + grow, iz], -90, 90, fill=face)
+    elif ch == "C":
+        r = h
+        d.arc([cx - r + 2 * s, cy - r, cx + r + 2 * s, cy + r], 45, 315, fill=col, width=round(w))
 
 
-def transparent_background(image: Image.Image) -> Image.Image:
-    """Remove only white pixels connected to the image border."""
-    out = image.copy()
-    px = out.load()
-    w, h = out.size
-    queue = deque()
-
-    def is_white(x: int, y: int) -> bool:
-        return px[x, y][:3] == (255, 255, 255) and px[x, y][3] != 0
-
-    for x in range(w):
-        for y in (0, h - 1):
-            if is_white(x, y):
-                queue.append((x, y))
-    for y in range(h):
-        for x in (0, w - 1):
-            if is_white(x, y):
-                queue.append((x, y))
-
-    while queue:
-        x, y = queue.popleft()
-        if not (0 <= x < w and 0 <= y < h) or not is_white(x, y):
-            continue
-        px[x, y] = (255, 255, 255, 0)
-        queue.extend(((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))
-
-    return out
+def render(size: int, content: float, background: bool) -> Image.Image:
+    big = size * SS
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    if background:
+        d.rounded_rectangle([0, 0, big - 1, big - 1], radius=big * 0.22, fill=BACKGROUND + (255,))
+    s = big * content / 100.0           # design unit in pixels
+    off = (big - 100 * s) / 2
+    for face, ch, x, y in BLOCKS:
+        cx, cy = off + x * s, off + y * s
+        half = BLOCK / 2 * s
+        # Shadow, outline and face.
+        d.rounded_rectangle([cx - half + 2 * s, cy - half + 3 * s, cx + half + 2 * s, cy + half + 3 * s],
+                            radius=6 * s, fill=(0, 0, 0, 60))
+        d.rounded_rectangle([cx - half, cy - half, cx + half, cy + half], radius=6 * s,
+                            fill=face + (255,), outline=OUTLINE + (255,), width=round(2.2 * s))
+        draw_letter(d, ch, cx, cy, s, face + (255,))
+    return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def main() -> None:
-    src = Image.open(SOURCE).convert("RGBA")
-    if src.size != (32, 32):
-        raise SystemExit(f"expected a 32x32 source icon, got {src.size}")
-
     for density, size in LEGACY_SIZES.items():
-        outdir = RES / f"mipmap-{density}"
-        outdir.mkdir(parents=True, exist_ok=True)
-        nearest(src, size).save(outdir / "ic_launcher.png")
-
-    foreground = transparent_background(src)
-    for density, canvas_size in ADAPTIVE_SIZES.items():
-        outdir = RES / f"mipmap-{density}"
-        outdir.mkdir(parents=True, exist_ok=True)
-        content_size = round(canvas_size * SAFE_CONTENT)
-        train = nearest(foreground, content_size)
-        canvas = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
-        offset = (canvas_size - content_size) // 2
-        canvas.alpha_composite(train, (offset, offset))
-        canvas.save(outdir / "ic_launcher_foreground.png")
-
-    print(f"wrote launcher icons from {SOURCE.relative_to(ROOT)}")
+        out = RES / f"mipmap-{density}"
+        out.mkdir(parents=True, exist_ok=True)
+        render(size, 0.92, True).save(out / "ic_launcher.png")
+    for density, size in ADAPTIVE_SIZES.items():
+        out = RES / f"mipmap-{density}"
+        render(size, SAFE_CONTENT, False).save(out / "ic_launcher_foreground.png")
+    print("wrote launcher icons")
 
 
 if __name__ == "__main__":
