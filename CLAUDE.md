@@ -13,7 +13,10 @@ Read first:
 Hard rules:
 - Never commit or package anything from the disc or derived from it: assets, renders, edited art,
   screenshots, extracted resources, RE databases. Read them from the user's data at run time
-  (example: cursors come from `ABC.EXE` through `src/ne.c`).
+  (example: cursors come from `ABC.EXE` through `src/ne.c`). Only exception (owner decision
+  2026-11-30): a few unscaled screenshots quoted in `docs/abc-re/docs/images/`, each captioned
+  "Screenshot © 1996 OPTIMUS NEXUS / „WiT & Luk”, quoted for analysis"; never in this repo's
+  packages, tests or addon.
 - Behaviour comes from data or traced code, labelled with its evidence. Observation only finds and
   confirms it.
 - Every change from the original is a switchable port fix or a marked port addition, recorded in

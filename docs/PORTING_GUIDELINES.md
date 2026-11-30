@@ -27,6 +27,8 @@ and trade-offs, not answers:
 
 1. Look for an existing open-source engine or extractor before writing one (§1).
 2. Never commit or ship the original's assets, extracted data, screenshots or RE databases (§1, §9).
+   One exception: a few unscaled screenshots may be quoted in the RE documentation to illustrate the
+   analysis, each credited to the rights holder; never in packages, tests or runtime data (§1).
 3. Reimplement from written-down rules; never translate decompiled code (§1).
 4. Label every claim with its evidence: decoded from data, traced in code (with address), or observed (§1).
 5. Code and data define behaviour; the running original only finds and confirms it. Never "fix" the port
@@ -64,7 +66,10 @@ was not tested in that port.
    authoring suite (parser, compiler, property editor, expression evaluator) that the port does not need.
 4. **Never ship or commit the original's assets.** The port reads the user's own CD image or an
    extracted folder at run time. The repository holds code, specs and tools only. Git-ignore the ISO,
-   extracted data, reference screenshots and the reverse-engineering database. Load UI bitmaps, cursors
+   extracted data, reference screenshots and the reverse-engineering database. (Exception: a handful
+   of screenshots quoted in the RE docs to illustrate the analysis, unscaled and credited to the rights
+   holder, under the right of quotation; they never go into packages, tests or runtime data, and the
+   owner decides whether to use the exception.) Load UI bitmaps, cursors
    and palettes from the user's EXE at run time instead of extracting them into the repo. (The legality of
    reverse engineering for interoperability depends on the jurisdiction; that question is the project
    owner's, not yours.)

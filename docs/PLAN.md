@@ -14,6 +14,7 @@ alters these. The conformance review and repair steps R0–R9 are in
 | Stack | C17, SDL3, SDL3_mixer, FFmpeg (AVI), a vendored OPL3 emulator. FluidSynth is removed. SDL3_image goes if the minimum SDL3 can save PNGs. |
 | Licence | MIT for the port's code ([`LICENSE`](../LICENSE)). Game content belongs to its owners and is never in the repo or the packages. |
 | Addon | Only project-made files, each with author and licence. Disc-derived material is built from the user's disc at run time. |
+| Screenshots in docs | Allowed only as quotation in the RE docs (abc-re `docs/images/`): a few unscaled captures, each credited "© 1996 OPTIMUS NEXUS / „WiT & Luk”, quoted for analysis"; never in packages, tests or the addon (2026-11-30, amends guideline rule 2). |
 | Music | OPL3 FM emulation (what most period Sound Blaster users heard): ymfm (BSD-3) with the Freedoom GENMIDI bank (BSD-3), chosen 2026-11-30. |
 
 ## Milestones

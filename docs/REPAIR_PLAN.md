@@ -121,7 +121,10 @@ commands. Fix stale README milestones.
     old header.*
   - *The IGLO hover cue is read from `3046.FRM`.*
   - *Android deletes its old bundled addon on upgrade.*
-  - *The abc-re screenshots are removed, and the `.gitignore` PNG whitelist is gone.*
+  - *The abc-re screenshots were removed, and the `.gitignore` PNG whitelist is gone. Later the
+    owner allowed them back as quotation (PLAN.md, "Screenshots in docs"): the six images are
+    restored in abc-re with credits; the splash stays an 800×600 capture, the train hub is
+    cropped from its black 800×600 border to the 640×480 game screen.*
 - *Not done yet:*
   - *Step 2's IGLO photo is back as a recipe (2026-11-30): `addon/IGLO/igloo.bmp` is the Commons
     photo (CC BY 3.0, Maurizio Ceol) scaled to 320×240 by `tools/make_iglo_photo.py`;
