@@ -110,6 +110,54 @@ fi
 grep -q 'unknown command "wiat"' "$TMP/bad.log"
 echo "   same script twice: same states, music choices and pixels; typos fail"
 
+echo "== original profile (port fixes off)"
+# --original turns every port fix off: the disc's own content anomalies come
+# back (IGLO unreachable, the ladybird clip for word 6), finished activities
+# return on their own, and every scene still loads and renders.  A script
+# can switch single fixes back on.
+cat > "$TMP/orig.txt" <<'EOF'
+scene 3006
+wait 100
+click 425 400
+wait 100
+dump
+scene 3047
+wait 100
+click 30 30
+wait 150
+dump
+scene 2009
+wait 100
+scene 15001
+wait 200
+click 560 180
+wait 9500
+dump
+fix iglo on
+scene 3047
+wait 100
+click 30 30
+wait 150
+dump
+EOF
+ABC_DEBUG=1 SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --original \
+    --script "$TMP/orig.txt" > "$TMP/orig.log" 2>&1
+grep -q "scene=3006 .*video=1" "$TMP/orig.log"      # 9_2.AVI reused, as on the disc
+grep -q "^scene=3050 " "$TMP/orig.log"              # 3047 left arrow skips IGLO
+if grep -q "IGLO hotspot" "$TMP/orig.log"; then
+    echo "IGLO hotspot added in the original profile" >&2
+    exit 1
+fi
+grep -q "^scene=3001 " "$TMP/orig.log"              # finished game returned
+grep -q "^scene=3046 " "$TMP/orig.log"              # 'fix iglo on' relinks
+ls "$DATA/FRM" | sed 's/\.FRM$//' | sort -n |
+    awk '{print "scene "$1"\nrender\ndump"}' > "$TMP/orig-all.txt"
+SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --original --script "$TMP/orig-all.txt" \
+    > "$TMP/orig-all.log" 2>&1
+[ "$(grep -c "^scene=" "$TMP/orig-all.log")" -eq 294 ]
+"$BIN" --list-fixes --original | grep -q "^iglo  *off"
+echo "   content anomalies back, auto-return, all 294 scenes render; fix NAME on works"
+
 echo "== viewer"
 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --view 3046/rzecz --out "$TMP/view.png" \
     > "$TMP/view.log" 2>&1

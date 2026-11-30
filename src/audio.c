@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fixes.h"
 #include "fmsynth.h"
 #include "midi.h"
 #include "opl.h"
@@ -262,7 +263,9 @@ void audio_play(MIX_Audio *a, float gain)
        the child should never hear the rules explanation and an item cue
        simultaneously; starting a new cue interrupts the previous one.
        MIDI playlists are managed separately and are not affected. */
-    audio_stop_all();
+    /* Port fix FIX_ONE_VOICE; off, cues overlap as separate players. */
+    if (fix_on(FIX_ONE_VOICE))
+        audio_stop_all();
     int pick = next_track;
     next_track = (next_track + 1) % AUDIO_TRACKS;
     if (!tracks[pick])

@@ -1,6 +1,7 @@
 #include "scene.h"
 #include "bmp.h"
 #include "clock.h"
+#include "fixes.h"
 #include "ne.h"
 #include "wav.h"
 #include "font.h"
@@ -816,7 +817,11 @@ static void load_comp(Scene *s, Comp *c)
            referencing both the K and M recordings. */
         bool duplicate = c->click_file[0] && c->click_file2[0] &&
                          str_ieq(c->click_file, c->click_file2);
-        if (missing_one || duplicate) {
+        /* Port fixes: FIX_DUPLICATE_TAKE (JAMNIK, data) and, for scenes that
+           name only one take, FIX_VOICE_ALTERNATION (the sibling is what the
+           alternation plays second). */
+        if ((missing_one && fix_on(FIX_VOICE_ALTERNATION)) ||
+            (duplicate && fix_on(FIX_DUPLICATE_TAKE))) {
             const char *known = missing_one
                                     ? (c->wav_click ? c->click_file : c->click_file2)
                                     : c->click_file;
@@ -1392,11 +1397,11 @@ Scene *scene_load(SDL_Renderer *r, const char *data_root, const char *addon_root
     for (int i = 0; i < s->ncomps; i++)
         load_comp(s, &s->comps[i]);
 
-    /* YETI is the only Y word (scene 3135), but its two word arrows point
-       back at 3135 itself.  Point them at the Y letter playground instead.
-       The six unused Y hotspots in 2023 fall back to unrelated A words;
-       hide them.  This is the minimal YETI navigation fix. */
-    if (id == 3135) {
+    /* Port fix FIX_YETI_ARROWS (off-state from data, abc-re 02-content-model):
+       YETI is the only Y word (scene 3135), but its two word arrows point
+       back at 3135 itself, and the six unused Y hotspots in 2023 fall back
+       to unrelated A words.  The fix makes those controls inactive. */
+    if (id == 3135 && fix_on(FIX_YETI_ARROWS)) {
         /* YETI is the only Y word.  The shipped data points both word arrows
            back at 3135, so they are dead controls; keep them inactive rather
            than inventing a destination.  Their artwork stays in tlo. */
@@ -1416,7 +1421,7 @@ Scene *scene_load(SDL_Renderer *r, const char *data_root, const char *addon_root
         }
         if (getenv("ABC_DEBUG"))
             log_info("YETI word arrows disabled");
-    } else if (id == 2023) {
+    } else if (id == 2023 && fix_on(FIX_YETI_ARROWS)) {
         for (int i = 2; i <= 7; i++) {
             char nm[8];
             snprintf(nm, sizeof(nm), "Z%d", i);
@@ -1431,17 +1436,18 @@ Scene *scene_load(SDL_Renderer *r, const char *data_root, const char *addon_root
         }
     }
 
-    /* The shipped data leaves IGLO (3046) outside the I arrow cycle because
-       3047 points left at 3050 and 3050 points right back at 3047.  Link the
-       cycle through IGLO by default; its word screen and game are complete. */
-    if (id == 3047) {
+    /* Port fix FIX_IGLO (off-state from data, abc-re appendix-words): the
+       shipped data leaves IGLO (3046) outside the I arrow cycle because 3047
+       points left at 3050 and 3050 points right back at 3047.  Link the cycle
+       through IGLO; its word screen and game are complete. */
+    if (id == 3047 && fix_on(FIX_IGLO)) {
         Comp *l = scene_find(s, "browWyrL");
         if (l) {
             l->modal_set = true;
             l->modal_result = 3046;
             set_arrow_click_sound(s, l, "\\WAV\\46cm.WAV");
         }
-    } else if (id == 3050) {
+    } else if (id == 3050 && fix_on(FIX_IGLO)) {
         Comp *rt = scene_find(s, "browWyrP");
         if (rt) {
             rt->modal_set = true;
@@ -1452,9 +1458,8 @@ Scene *scene_load(SDL_Renderer *r, const char *data_root, const char *addon_root
 
     modules_setup(s, data_root);
 
-    if (id == 2009) {
+    if (id == 2009 && fix_on(FIX_IGLO))
         add_iglo_hotspot(s, data_root);
-    }
 
     scene_apply_cursor(s);
 
@@ -1585,10 +1590,12 @@ bool comp_contains(Scene *s, Comp *c, int x, int y)
         return false;
     if ((float)x < r.x || (float)y < r.y || (float)x >= r.x + r.w || (float)y >= r.y + r.h)
         return false;
-    if (s->module == 13 && c->name[0] &&
+    if (s->module == 13 && c->name[0] && fix_on(FIX_SZCZEGOLY) &&
         (c->name[0] == 'x' || c->name[0] == 'y') &&
         isdigit((unsigned char)c->name[1])) {
-        /* Szczegoly's invisible difference hotspots are ellipse-shaped. */
+        /* Port fix FIX_SZCZEGOLY: the invisible difference hotspots are
+           ellipse-shaped (the drawn markers are); off, the whole rectangle
+           counts (unverified). */
         float cx = r.x + (r.w - 1) * 0.5f;
         float cy = r.y + (r.h - 1) * 0.5f;
         float rx = (r.w - 1) * 0.5f;
@@ -1658,10 +1665,10 @@ void comp_set_state(Scene *s, Comp *c, CompState st)
     if (c->state == st)
         return;
     c->state = st;
-    if (c->cls == CC_WYSUN) {
-        /* Pencils do speak on hover, but only after a short dwell: a pointer
-           passing through (or already resting over the toolbar when a game
-           opens) should not cut the spoken task instruction by accident. */
+    if (c->cls == CC_WYSUN && fix_on(FIX_ONE_VOICE)) {
+        /* Port fix FIX_ONE_VOICE: pencils speak on hover only after a short
+           dwell, so a pointer passing through (or already resting over the
+           toolbar when a game opens) does not cut the task instruction. */
         if (st == ST_ABNORMAL && c->autoplay_abnormal && c->wav_abnormal) {
             c->hover_wave_pending = true;
             c->hover_wave_at = clock_ms() + 250;
@@ -1678,9 +1685,10 @@ void comp_play_click(Scene *s, Comp *c)
     MIX_Audio *a = NULL;
     bool word_voice = s->module == 3 &&
                       (str_ieq(c->name, "sylaby") || str_ieq(c->name, "rzecz")) &&
-                      c->wav_click && c->wav_click2;
+                      c->wav_click && c->wav_click2 && fix_on(FIX_VOICE_ALTERNATION);
     if (word_voice) {
-        /* Word-screen titles and object images store both the K and M
+        /* Port fix FIX_VOICE_ALTERNATION (off: the state's take every time).
+           Word-screen titles and object images store both the K and M
            recording.  Alternate them on successive clicks.  The first click
            keeps the state-appropriate take, so existing normal/abnormal
            behaviour is unchanged until the second click. */
@@ -1972,9 +1980,11 @@ static void anim_update(Scene *s)
     }
 }
 
+/* Port fix FIX_TV_RELEASE: the original keeps the last media button
+   pressed after its clip (observed); the fix releases it. */
 static void release_media_buttons(Scene *s)
 {
-    if (s->module != 3)
+    if (s->module != 3 || !fix_on(FIX_TV_RELEASE))
         return;
     static const char *buttons[] = {"KlTabl", "KlKamera", "KlAparat", "KlGra"};
     bool changed = false;
@@ -2044,6 +2054,13 @@ void scene_update(Scene *s, float dt)
     }
 
     modules_update(s, dt);
+
+    /* Port fix FIX_NO_AUTO_RETURN off: a finished activity returns to its
+       word screen once its completion delay has passed (unverified). */
+    if (!fix_on(FIX_NO_AUTO_RETURN) && s->complete && s->complete_at &&
+        s->module >= 10 && s->return_id > 0 && !s->request_pending &&
+        s->now >= s->complete_at + (uint64_t)s->complete_delay_ms)
+        scene_request(s, s->return_id);
 
     if (s->video && !video_tick(s->video, s->now)) {
         video_close(s->video);
@@ -2297,7 +2314,10 @@ bool scene_click(Scene *s, int x, int y)
             (str_ieq(hit->name, "browWyrL") || str_ieq(hit->name, "browWyrP"));
         bool letter_object = s->module == 2 &&
             hit->modal_result >= 3001 && hit->modal_result <= 3135;
-        if (word_arrow || letter_object)
+        /* Letter objects: the original lets the word's recording continue
+           over the word screen (observed, abc-re 05-modules §5.3).  Word
+           arrows: port fix FIX_ENTRY_AUDIO (unverified). */
+        if ((word_arrow && fix_on(FIX_ENTRY_AUDIO)) || letter_object)
             s->keep_audio_on_leave = true;
         scene_request(s, hit->modal_result);
     }

@@ -58,14 +58,21 @@ The fidelity decision requires every change from the original to be switchable. 
 listed once. "Claimed original" items say they reproduce the original but have no code evidence;
 R3 must confirm or correct them.
 
-**Port fixes (need a switch, on by default):** IGLO navigation and hotspot (hover art rebuilt from 3046 `rzecz`, `src/scene.c`); word-entry audio not
-cut by the scene change; K/M voice alternation; SOK juice scoring; OWOCE per-item audio; FOKA balls;
-YETI arrows made inactive; clips that are absent or reused get their buttons disabled; TV buttons
-released after playback; finished activity stays on screen (no auto-return); Zgadywanka 1
+**Port fixes (switchable, on by default; `src/fixes.c`, `abc-sdl --list-fixes`):** IGLO navigation
+and hotspot (hover art rebuilt from 3046 `rzecz`, `src/scene.c`); word-arrow audio not cut by the
+scene change; K/M voice alternation; SOK juice scoring; OWOCE per-item audio; FOKA balls; YETI arrows
+made inactive; reused clips (words 6/135) get their buttons disabled; JAMNIK's duplicated take; TV
+buttons released after playback; finished activity stays on screen (no auto-return); Zgadywanka 1
 per-hotspot cue; Zgadywanka 3 left-first selection; one voice at a time, with the 250 ms pencil
 hover delay; Reset speaks the rules cue; puzzle placement click and final-only congratulation;
 Szczegoly ellipse hit test and cues; Zgadywanka 2–4 cue timing; colouring recolours anti-aliased
-edges; maze goal pictures are not buttons.
+edges; maze goal pictures are not buttons. `--original` turns them all off; single ones are
+`fix.NAME=0|1` in `settings.ini` or `fix NAME on|off` in scripts. Each records the basis of its
+off-state: data (the content anomalies), observed (TV release) or unverified (the engine without
+the fix, to confirm in R3/R8). Zgadywanka 3's left-first rule has no off-path yet and stays on.
+Corrections found while wiring them (2026-12-01): a letter-playground object's recording
+continuing over the word screen is the original's behaviour (abc-re §5.3), not a fix; a clip the
+data names but the disc lacks disables its button in the original too.
 
 **Claimed original, needs evidence (R3):** task cue on entering a game; puzzle board VCL colours and
 grid; transparency (silhouette masks, border-connected black and magenta keys, puzzle corner colour);

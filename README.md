@@ -252,7 +252,10 @@ navigation/media fixes listed below:
 * unused letter hotspots in the other letters keep their fallback links to
   words 1/5.
 
-Requested fixes that are active by default:
+Requested fixes that are active by default. Each is a switchable port fix
+(`abc-sdl --list-fixes` shows them with the evidence for the original
+behaviour); `--original` turns them all off, `fix.NAME=0` in `settings.ini`
+turns off a single one:
 
 * **IGLO navigation:** the I word arrows are re-linked through IGLO (3046), so
   it is reachable by default; the arrow click sounds are re-pointed to IGLO's

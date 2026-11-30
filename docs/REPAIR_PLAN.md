@@ -214,6 +214,14 @@ nearest scaling, or native size if the `TEkran` rect equals the clip size.
 reference.
 
 ### R5 — Display and input fidelity
+
+*Status 2026-12-01: part 1 of 4 done (port-fix switches).* `src/fixes.c` lists 20 fixes with the
+basis of each off-state; every fix's code path is gated; `--original` turns them all off (one,
+Zgadywanka 3 left-first, has no off-path yet and stays on, with a warning); `--list-fixes`,
+`fix.NAME=` in settings and `fix NAME on|off` in scripts. Tests: with `--original` the content
+anomalies return (ladybird clip, IGLO unreachable), finished games return, all 294 scenes render.
+Open: indexed framebuffer and presentation, cursors in the frame, touch mapping in the front end,
+marking ESC/F11/F12/toasts as port additions. (Fixes stay on by default: owner decision.)
 Decide indexed vs RGBA from a palette hash over all bitmaps (record the result). If one palette:
 own RLE8/8-bit DIB decoder (checked against Pillow) into an indexed 640×480 framebuffer, convert
 at presentation. Switch to `SDL_SetRenderLogicalPresentation` with integer and smooth options and

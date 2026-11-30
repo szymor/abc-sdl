@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "scene.h"
 #include "clock.h"
+#include "fixes.h"
 #include "font.h"
 #include "recipes.h"
 #include "util.h"
@@ -272,6 +273,7 @@ static void flood_fill(Scene *s, int sx, int sy, SDL_Rect *area)
     int *stack = xmalloc((size_t)cap * sizeof(int));
     int sp = 0;
     stack[sp++] = sy * ABC_W + sx;
+    uint32_t seed = s->paint_px[sy * ABC_W + sx];
     int filled = 0;
     while (sp > 0 && filled < cap) {
         int p = stack[--sp];
@@ -282,10 +284,16 @@ static void flood_fill(Scene *s, int sx, int sy, SDL_Rect *area)
            lines is recoloured too, otherwise it remains as a bright rim.
            Using the original bitmap also lets a previously coloured area be
            recoloured even when the new colour is dark. */
-        uint32_t bg = s->paint_bg ? s->paint_bg[p] : s->paint_px[p];
-        int r = (bg >> 16) & 255, g = (bg >> 8) & 255, b = bg & 255;
-        if (r + g + b < 180)
+        if (fix_on(FIX_COLOUR_EDGES)) {
+            uint32_t bg = s->paint_bg ? s->paint_bg[p] : s->paint_px[p];
+            int r = (bg >> 16) & 255, g = (bg >> 8) & 255, b = bg & 255;
+            if (r + g + b < 180)
+                continue;
+        } else if ((s->paint_px[p] & 0x00FFFFFFu) != (seed & 0x00FFFFFFu)) {
+            /* Port fix FIX_COLOUR_EDGES off: a plain flood fill over the
+               seed colour, like GDI FloodFill (unverified). */
             continue;
+        }
         s->paint_px[p] = fill;
         filled++;
         int x = p % ABC_W, y = p / ABC_W;
@@ -509,13 +517,15 @@ void modules_setup(Scene *s, const char *data_root)
             if (!b) {
                 continue;
             }
-            /* Film/photo must be the clip belonging to this word.  The disc
-               data reuses 9_2.AVI for words 6 and 135; treat a missing
-               <word>_1/<word>_2 clip as an absent button instead of playing
-               an unrelated clip. */
+            /* Port fix FIX_REUSED_CLIPS (off-state from data): film/photo must
+               be the clip belonging to this word.  The disc data reuses
+               9_2.AVI for words 6 and 135; with the fix a missing
+               <word>_1/<word>_2 clip disables the button instead of playing
+               an unrelated clip.  A clip the data names but the disc lacks
+               disables it in the original too. */
             char expected[64];
             const char *check = f;
-            if (i == 1 || i == 2) {
+            if ((i == 1 || i == 2) && fix_on(FIX_REUSED_CLIPS)) {
                 snprintf(expected, sizeof(expected), "\\AVI\\%d_%d.AVI",
                          word, i);
                 check = expected;
@@ -639,10 +649,10 @@ void modules_setup(Scene *s, const char *data_root)
             s->no_completion = true;
         /* SOK: exactly three of the six visible items make juice; the other
            three reveal the upside-down empty-glass mistake frame. */
-        if (s->id == 16108)
+        if (s->id == 16108 && fix_on(FIX_SOK))
             s->target_count = 3;
         /* FOKA: two seals carry a ball with a letter (the F/spotted balls). */
-        if (s->id == 18031) {
+        if (s->id == 18031 && fix_on(FIX_FOKA)) {
             s->target_count = 2;
             s->no_completion = false;
         }
@@ -748,7 +758,11 @@ static bool puzzle_place(Scene *s, int piece_idx, Comp *slot)
     s->found_count++;
     /* Short placement click per piece; the long congratulation cue is only
        played when the whole puzzle is complete (see scene_complete). */
-    if (s->wav_select)
+    /* Port fix FIX_PUZZLE_FEEDBACK; off, the counter recording
+       (_WaveLicznik) plays for every placed piece (unverified). */
+    if (!fix_on(FIX_PUZZLE_FEEDBACK))
+        play_count(s);
+    else if (s->wav_select)
         audio_play(s->wav_select, 0.8f);
     if (s->found_count >= s->target_count)
         scene_complete(s, 1800);
@@ -926,6 +940,8 @@ static bool szczegoly_click(Scene *s, int x, int y, Comp *hit)
             s->found_count++;
             if (s->found_count >= s->target_count)
                 scene_complete(s, 1800);
+            else if (!fix_on(FIX_SZCZEGOLY))
+                play_count(s);   /* fix off: the counter cue each time (unverified) */
             else if (s->found_count == s->target_count - 1)
                 play_szczegoly_penultimate(s);
             else
@@ -949,9 +965,11 @@ static bool zg1_click(Scene *s, int x, int y, Comp *hit)
         int oi = comp_num(hit, 'o');
         int zi = comp_num(hit, 'z');
         if (oi > 0) {
-            /* o1 carries the correct-choice cue (WAV/1d.WAV).  waveK in this
-               scene is an empty player, so play the hotspot's own sound. */
-            comp_play_click(s, hit);
+            /* Port fix FIX_ZG1_CUE: o1 carries the correct-choice cue
+               (WAV/1d.WAV); waveK in this scene is an empty player, so the
+               fix plays the hotspot's own sound.  Off: silent (unverified). */
+            if (fix_on(FIX_ZG1_CUE))
+                comp_play_click(s, hit);
             Comp *anim = scene_find(s, "AnimOK");
             if (anim)
                 comp_anim_start(s, anim, true);
@@ -962,7 +980,8 @@ static bool zg1_click(Scene *s, int x, int y, Comp *hit)
         if (zi > 0) {
             /* Speak the wrongly chosen item's explanation, with the short
                wrong-answer buzz mixed on top (buzz is SFX, not speech). */
-            comp_play_click(s, hit);
+            if (fix_on(FIX_ZG1_CUE))
+                comp_play_click(s, hit);
             Comp *anim = scene_find(s, "AnimZle");
             if (anim)
                 comp_anim_start(s, anim, true);
@@ -1004,7 +1023,8 @@ static bool zg2_click(Scene *s, int x, int y, Comp *hit)
     int ni = comp_num(hit, 'n');
     /* SOK remains interactive after completion: a valid fruit still refills
        the glass with its juice, without changing the completed counter. */
-    if (s->complete && s->id == 16108 && oi > 0) {
+    bool sok = s->id == 16108 && fix_on(FIX_SOK);
+    if (s->complete && sok && oi > 0) {
         comp_play_click(s, hit);
         zg2_show_glass(s, oi);
         if (oi > 3)
@@ -1013,8 +1033,8 @@ static bool zg2_click(Scene *s, int x, int y, Comp *hit)
     }
     if (oi > 0 && !hit->found) {
         comp_play_click(s, hit); /* spoken object name */
-        bool correct = (s->id != 16108) || oi <= 3;
-        if (s->id == 16108)
+        bool correct = !sok || oi <= 3;
+        if (sok)
             zg2_show_glass(s, oi);
         else {
             char zname[16];
@@ -1156,8 +1176,10 @@ static bool zg3_click(Scene *s, int x, int y, Comp *hit)
     s->found_count++;
     if (s->found_count >= s->target_count)
         scene_complete(s, 1800);
-    else
+    else if (fix_on(FIX_ZG_CUE_TIMING))
         play_zg_success(s);
+    else
+        play_count(s);   /* fix off: the counter recording per pair (unverified) */
     return true;
 }
 
@@ -1172,7 +1194,7 @@ static bool zg4_click(Scene *s, int x, int y, Comp *hit)
     if (hit) {
         int oi = comp_num(hit, 'o');
         if (oi > 0 && !hit->found) {
-            if (s->id == 18031) {
+            if (s->id == 18031 && fix_on(FIX_FOKA)) {
                 bool correct = oi == 4 || oi == 5;
                 hit->state = ST_ABNORMAL;
                 hit->hover_lock = true;
@@ -1187,8 +1209,11 @@ static bool zg4_click(Scene *s, int x, int y, Comp *hit)
                     scene_complete(s, 1800);
                 return true;
             }
-            comp_play_click(s, hit); /* per-item cue when the scene has one */
-            bool item_voice = hit->wav_click || hit->wav_abnormal;
+            /* Port fix FIX_OWOCE: the item's own voice when it has one;
+               off, every item gets the generic cue (unverified). */
+            bool item_voice = fix_on(FIX_OWOCE) && (hit->wav_click || hit->wav_abnormal);
+            if (fix_on(FIX_OWOCE))
+                comp_play_click(s, hit);
             hit->found = true;
             hit->state = ST_ABNORMAL;
             hit->hover_lock = true;
@@ -1196,8 +1221,10 @@ static bool zg4_click(Scene *s, int x, int y, Comp *hit)
             if (!s->no_completion && s->target_count > 0 &&
                 s->found_count >= s->target_count)
                 scene_complete(s, 1800);
-            else if (!item_voice)
+            else if (!item_voice && fix_on(FIX_ZG_CUE_TIMING))
                 play_zg_success(s);
+            else if (!item_voice)
+                play_count(s);   /* fix off: the counter recording (unverified) */
             return true;
         }
     }
@@ -1548,11 +1575,11 @@ static bool tv_click(Scene *s, int x, int y, Comp *hit)
         label = "LITERA";
     } else if (str_ieq(hit->name, "KlKamera")) {
         snprintf(expected, sizeof(expected), "\\AVI\\%d_1.AVI", word);
-        which = expected;
+        which = fix_on(FIX_REUSED_CLIPS) ? expected : media_file(s, "aviFilm");
         label = "FILM";
     } else if (str_ieq(hit->name, "KlAparat")) {
         snprintf(expected, sizeof(expected), "\\AVI\\%d_2.AVI", word);
-        which = expected;
+        which = fix_on(FIX_REUSED_CLIPS) ? expected : media_file(s, "aviFoto");
         label = "FOTO";
     }
     if (!which)
@@ -1731,9 +1758,14 @@ bool modules_click(Scene *s, int x, int y, Comp *hit)
                on it, otherwise the next hover frame would queue its phrase and
                cut the rules cue.  Moving away and back re-arms the hint. */
             hit->state = ST_ABNORMAL;
-            play_rules_cue(s);
-            if (getenv("ABC_DEBUG"))
-                fprintf(stderr, "reset kReset -> rules cue\n");
+            /* Port fix FIX_RESET_RULES; off, the pencil plays its own sound. */
+            if (fix_on(FIX_RESET_RULES)) {
+                play_rules_cue(s);
+                if (getenv("ABC_DEBUG"))
+                    fprintf(stderr, "reset kReset -> rules cue\n");
+            } else {
+                comp_play_click(s, hit);
+            }
             return true;
         }
         if (hit && str_ieq(hit->name, "kPrint")) {
@@ -1764,7 +1796,7 @@ bool modules_click(Scene *s, int x, int y, Comp *hit)
     case 14:
         /* The right-hand pictures are destinations reached by moving the
            letter, not clickable buttons.  Consume their clicks silently. */
-        if (hit && (str_ieq(hit->name, "WyjDobre") ||
+        if (fix_on(FIX_MAZE_GOALS) && hit && (str_ieq(hit->name, "WyjDobre") ||
                     str_ieq(hit->name, "WyjZle1") ||
                     str_ieq(hit->name, "WyjZle2") ||
                     str_ieq(hit->name, "element")))

@@ -4,6 +4,7 @@
 #include "platform/platform.h"
 #include "scene.h"
 #include "clock.h"
+#include "fixes.h"
 #include "rng.h"
 #include "settings.h"
 #include "viewer.h"
@@ -42,6 +43,7 @@ typedef struct {
     bool choose_data;
     bool view;
     const char *view_name;
+    bool original;
 } Options;
 
 static bool dir_exists(const char *path)
@@ -272,6 +274,9 @@ static void usage(void)
          "  --fullscreen      start fullscreen (F11 or Alt+Enter toggles)\n"
          "  --scale N         initial window size, N x 640x480 (default 2)\n"
          "  --mute            no sound\n"
+         "  --original        turn every port fix off (closest to the 1996 original);\n"
+         "                    single fixes: fix.NAME=0|1 in settings.ini\n"
+         "  --list-fixes      list the port fixes, their state and evidence, and exit\n"
          "\n"
          "Development:\n"
          "  --start ID        scene to open (default 100 = splash; 1001 = train)\n"
@@ -282,7 +287,8 @@ static void usage(void)
          "  --out FILE        output PNG for --shot, or for --view (one view, then exit)\n"
          "  --script FILE     run a script, one command per line: scene ID, render,\n"
          "                    move X Y, click X Y, down X Y, up X Y, wait MS,\n"
-         "                    shot FILE, dump, player X Y, seed N; time is virtual\n"
+         "                    shot FILE, dump, player X Y, seed N, fix NAME on|off;\n"
+         "                    time is virtual\n"
          "                    (wait advances it without sleeping), seed fixed at 1\n"
          "  --help            this text\n"
          "\n"
@@ -337,6 +343,15 @@ static bool parse_args(int argc, char **argv, Options *o)
             o->view = true;
             if (has_value && argv[i + 1][0] != '-')
                 o->view_name = argv[++i];
+        } else if (strcmp(a, "--original") == 0) {
+            o->original = true;
+        } else if (strcmp(a, "--list-fixes") == 0) {
+            fixes_load_settings();
+            for (int k = i + 1; k < argc; k++)
+                if (strcmp(argv[k], "--original") == 0)
+                    fixes_original_profile();
+            fixes_list();
+            exit(0);
         } else if (strcmp(a, "--choose-data") == 0) {
             o->choose_data = true;
         } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
@@ -513,6 +528,15 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
                     goto done;
                 }
             }
+        } else if (strcmp(op, "fix") == 0) {
+            char fname[64] = {0}, fstate[8] = {0};
+            if (sscanf(p, "%*s %63s %7s", fname, fstate) != 2 ||
+                (strcmp(fstate, "on") != 0 && strcmp(fstate, "off") != 0))
+                SCRIPT_ERROR("fix needs NAME on|off");
+            FixId fid = fix_by_name(fname);
+            if (fid == FIX_COUNT)
+                SCRIPT_ERROR("unknown port fix \"%s\" (see --list-fixes)", fname);
+            fix_set(fid, strcmp(fstate, "on") == 0);   /* applies to scenes loaded later */
         } else if (strcmp(op, "seed") == 0) {
             unsigned seed = 0;
             if (sscanf(p, "%*s %u", &seed) != 1)
@@ -679,6 +703,11 @@ int main(int argc, char **argv)
     Options opt;
     if (!parse_args(argc, argv, &opt))
         return 1;
+    /* Port fixes: on by default, single ones from settings.ini, all off with
+       --original (src/fixes.c). */
+    fixes_load_settings();
+    if (opt.original)
+        fixes_original_profile();
 
     /* --data must name the game; otherwise the remembered or default root,
        or (interactive desktop runs) the first-run dialog below. */
