@@ -2,136 +2,142 @@
 #include "util.h"
 
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Delphi binary form stream ("TPF0"), as written by Delphi 1's
+   TWriter.WriteComponent:
+     "TPF0", then a component: ShortString class, ShortString name,
+     properties until an empty name, children until a zero byte.
+   A property is ShortString name + value; the value starts with a Delphi 1
+   TValueType byte: 0 vaNull, 1 vaList (values until vaNull), 2 vaInt8,
+   3 vaInt16, 4 vaInt32, 5 vaExtended (80-bit), 6 vaString, 7 vaIdent,
+   8 vaFalse, 9 vaTrue, 10 vaBinary (u32 length + bytes), 11 vaSet
+   (identifiers until an empty one).  Later Delphi versions added more types
+   (12 vaLString onwards); none occurs on the disc, and any is rejected.
+   The disc's FRM files are TPF0 records separated by zero bytes. */
+
+#define MAX_DEPTH 64
 
 typedef struct {
     const unsigned char *b;
     size_t len;
     size_t i;
+    bool failed;
+    char *err;
+    size_t errlen;
 } Reader;
 
-static unsigned char ru8(Reader *r)
+static void fail(Reader *r, const char *fmt, ...)
 {
-    if (r->i >= r->len)
-        return 0;
-    return r->b[r->i++];
+    if (r->failed)
+        return;
+    r->failed = true;
+    if (!r->err || !r->errlen)
+        return;
+    char msg[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    snprintf(r->err, r->errlen, "offset %zu: %s", r->i, msg);
 }
 
-static unsigned char *rraw(Reader *r, size_t n)
+/* Pointer to the next n bytes, or NULL (and a failure) if they are not all
+   there. */
+static const unsigned char *take(Reader *r, size_t n, const char *what)
 {
-    if (r->i + n > r->len)
-        n = r->len - r->i;
-    unsigned char *p = xmalloc(n + 1);
-    memcpy(p, r->b + r->i, n);
-    p[n] = 0;
+    if (r->failed)
+        return NULL;
+    if (n > r->len - r->i) {
+        fail(r, "%s needs %zu bytes, only %zu left", what, n, r->len - r->i);
+        return NULL;
+    }
+    const unsigned char *p = r->b + r->i;
     r->i += n;
     return p;
 }
 
-static int16_t ri16(Reader *r)
+static unsigned ru8(Reader *r, const char *what)
 {
-    unsigned char *p = rraw(r, 2);
-    int16_t v = (int16_t)(p[0] | (p[1] << 8));
-    free(p);
-    return v;
+    const unsigned char *p = take(r, 1, what);
+    return p ? p[0] : 0;
 }
 
-static int32_t ri32(Reader *r)
+static int32_t ri32(Reader *r, const char *what)
 {
-    unsigned char *p = rraw(r, 4);
-    int32_t v = (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-                          ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
-    free(p);
-    return v;
+    const unsigned char *p = take(r, 4, what);
+    if (!p)
+        return 0;
+    return (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+                     ((uint32_t)p[3] << 24));
 }
 
-static float rf32(Reader *r)
+/* Copy n bytes into a NUL-terminated heap buffer. */
+static char *rbytes(Reader *r, size_t n, const char *what)
 {
-    int32_t v = ri32(r);
-    float f;
-    memcpy(&f, &v, 4);
-    return f;
+    const unsigned char *p = take(r, n, what);
+    char *s = xmalloc(n + 1);
+    if (p)
+        memcpy(s, p, n);
+    else
+        n = 0;
+    s[n] = 0;
+    return s;
 }
 
-static double rf64(Reader *r)
+static char *rshortstring(Reader *r, int *len_out)
 {
-    unsigned char *p = rraw(r, 8);
-    uint64_t u = 0;
-    for (int i = 7; i >= 0; i--)
-        u = (u << 8) | p[i];
-    double d;
-    memcpy(&d, &u, 8);
-    free(p);
-    return d;
+    unsigned n = ru8(r, "string length");
+    char *s = rbytes(r, n, "string");
+    if (len_out)
+        *len_out = r->failed ? 0 : (int)n;
+    return s;
 }
 
-static double rext80(Reader *r)
+static double ext80(const unsigned char *p)
 {
-    unsigned char *p = rraw(r, 10);
     uint64_t m = 0;
-    for (int i = 7; i >= 0; i--)
-        m = (m << 8) | p[i];
+    for (int k = 7; k >= 0; k--)
+        m = (m << 8) | p[k];
     unsigned se = (unsigned)p[8] | ((unsigned)p[9] << 8);
-    free(p);
     int sign = (se & 0x8000) ? -1 : 1;
     int exp = se & 0x7fff;
     if (exp == 0 && m == 0)
         return 0.0;
     if (exp == 0x7fff)
-        return sign > 0 ? 1e300 : -1e300;
+        return sign * HUGE_VAL;
     return sign * (double)m * pow(2.0, (double)(exp - 16383 - 63));
-}
-
-static char *rstring(Reader *r)
-{
-    int n = ru8(r);
-    unsigned char *p = rraw(r, (size_t)n);
-    p[n] = 0;
-    return (char *)p;
-}
-
-static void utf16_to_utf8(const unsigned char *in, int nchars, char **out)
-{
-    /* Minimal UTF-16LE -> UTF-8 (BMP only, surrogates become '?'). */
-    char *buf = xmalloc((size_t)nchars * 4 + 1);
-    int o = 0;
-    for (int i = 0; i < nchars; i++) {
-        unsigned c = (unsigned)in[i * 2] | ((unsigned)in[i * 2 + 1] << 8);
-        if (c < 0x80)
-            buf[o++] = (char)c;
-        else if (c < 0x800) {
-            buf[o++] = (char)(0xc0 | (c >> 6));
-            buf[o++] = (char)(0x80 | (c & 0x3f));
-        } else if (c >= 0xd800 && c <= 0xdfff) {
-            buf[o++] = '?';
-        } else {
-            buf[o++] = (char)(0xe0 | (c >> 12));
-            buf[o++] = (char)(0x80 | ((c >> 6) & 0x3f));
-            buf[o++] = (char)(0x80 | (c & 0x3f));
-        }
-    }
-    buf[o] = 0;
-    *out = buf;
 }
 
 static void value_free(DfmValue *v);
 
-static void value_init(DfmValue *v, DfmType t)
+static void value_init(DfmValue *v, DfmType t, int wire)
 {
     memset(v, 0, sizeof(*v));
     v->type = t;
+    v->wire = wire;
 }
 
-static bool read_value(Reader *r, DfmValue *out);
+static void read_value(Reader *r, DfmValue *out, int depth);
 
-static void read_props(Reader *r, DfmProp **props_out, int *count_out)
+static void push_item(DfmValue *out, int *cap, const DfmValue *item)
+{
+    if (out->count == *cap) {
+        *cap = *cap ? *cap * 2 : 8;
+        out->items = xrealloc(out->items, (size_t)*cap * sizeof(*out->items));
+    }
+    out->items[out->count++] = *item;
+}
+
+static void read_props(Reader *r, DfmProp **props_out, int *count_out, int depth)
 {
     DfmProp *props = NULL;
     int n = 0, cap = 0;
-    for (;;) {
-        char *name = rstring(r);
+    while (!r->failed) {
+        char *name = rshortstring(r, NULL);
         if (!name[0]) {
             free(name);
             break;
@@ -141,184 +147,111 @@ static void read_props(Reader *r, DfmProp **props_out, int *count_out)
             props = xrealloc(props, (size_t)cap * sizeof(*props));
         }
         props[n].name = name;
-        read_value(r, &props[n].v);
+        read_value(r, &props[n].v, depth + 1);
         n++;
     }
     *props_out = props;
     *count_out = n;
 }
 
-static bool read_value(Reader *r, DfmValue *out)
+static void read_value(Reader *r, DfmValue *out, int depth)
 {
-    unsigned char t = ru8(r);
+    size_t start = r->i;
+    unsigned t = ru8(r, "value type");
+    value_init(out, DFM_NULL, (int)t);
+    if (r->failed)
+        return;
+    if (depth > MAX_DEPTH) {
+        fail(r, "values nested deeper than %d", MAX_DEPTH);
+        return;
+    }
     switch (t) {
     case 0:
-        value_init(out, DFM_NULL);
-        return true;
+        return;
     case 1: {
-        value_init(out, DFM_LIST);
-        int cap = 0, n = 0;
-        DfmValue *items = NULL;
-        for (;;) {
+        out->type = DFM_LIST;
+        int cap = 0;
+        while (!r->failed) {
             DfmValue v;
-            read_value(r, &v);
-            if (v.type == DFM_NULL) {
-                value_free(&v);
+            read_value(r, &v, depth + 1);
+            if (v.type == DFM_NULL && v.wire == 0)
                 break;
-            }
-            if (n == cap) {
-                cap = cap ? cap * 2 : 8;
-                items = xrealloc(items, (size_t)cap * sizeof(*items));
-            }
-            items[n++] = v;
+            push_item(out, &cap, &v);
         }
-        out->items = items;
-        out->count = n;
-        return true;
+        return;
     }
     case 2: {
-        unsigned char *p = rraw(r, 1);
-        value_init(out, DFM_INT);
-        out->i = (int8_t)p[0];
-        free(p);
-        return true;
+        const unsigned char *p = take(r, 1, "vaInt8");
+        out->type = DFM_INT;
+        out->i = p ? (int8_t)p[0] : 0;
+        return;
     }
-    case 3:
-        value_init(out, DFM_INT);
-        out->i = ri16(r);
-        return true;
+    case 3: {
+        const unsigned char *p = take(r, 2, "vaInt16");
+        out->type = DFM_INT;
+        out->i = p ? (int16_t)(p[0] | (p[1] << 8)) : 0;
+        return;
+    }
     case 4:
-        value_init(out, DFM_INT);
-        out->i = ri32(r);
-        return true;
-    case 5:
-        value_init(out, DFM_FLOAT);
-        out->f = rext80(r);
-        return true;
+        out->type = DFM_INT;
+        out->i = ri32(r, "vaInt32");
+        return;
+    case 5: {
+        const unsigned char *p = take(r, 10, "vaExtended");
+        out->type = DFM_FLOAT;
+        out->f = p ? ext80(p) : 0.0;
+        return;
+    }
     case 6:
     case 7:
-        value_init(out, DFM_STR);
-        out->s = rstring(r);
-        return true;
+        out->type = DFM_STR;
+        out->s = rshortstring(r, &out->s_len);
+        return;
     case 8:
-        value_init(out, DFM_BOOL);
-        out->i = 0;
-        return true;
     case 9:
-        value_init(out, DFM_BOOL);
-        out->i = 1;
-        return true;
+        out->type = DFM_BOOL;
+        out->i = t == 9;
+        return;
     case 10: {
-        int32_t n = ri32(r);
-        if (n < 0)
-            n = 0;
-        value_init(out, DFM_BIN);
-        out->bin = rraw(r, (size_t)n);
-        out->bin_len = n;
-        return true;
+        int32_t n = ri32(r, "vaBinary length");
+        if (n < 0) {
+            fail(r, "negative vaBinary length %d", n);
+            return;
+        }
+        out->type = DFM_BIN;
+        out->bin = (unsigned char *)rbytes(r, (size_t)n, "vaBinary data");
+        out->bin_len = r->failed ? 0 : n;
+        return;
     }
     case 11: {
-        value_init(out, DFM_LIST);
-        int cap = 0, n = 0;
-        DfmValue *items = NULL;
-        for (;;) {
-            char *s = rstring(r);
-            if (!s[0]) {
-                free(s);
+        out->type = DFM_SET;
+        int cap = 0;
+        while (!r->failed) {
+            DfmValue v;
+            value_init(&v, DFM_STR, 7);
+            v.s = rshortstring(r, &v.s_len);
+            if (!v.s[0]) {
+                free(v.s);
                 break;
             }
-            if (n == cap) {
-                cap = cap ? cap * 2 : 4;
-                items = xrealloc(items, (size_t)cap * sizeof(*items));
-            }
-            value_init(&items[n], DFM_STR);
-            items[n].s = s;
-            n++;
+            push_item(out, &cap, &v);
         }
-        out->items = items;
-        out->count = n;
-        return true;
+        return;
     }
-    case 12: {
-        /* collection: item type byte then a property block, until type 0 */
-        value_init(out, DFM_LIST);
-        int cap = 0, n = 0;
-        DfmValue *items = NULL;
-        for (;;) {
-            unsigned char itemtype = ru8(r);
-            if (itemtype == 0)
-                break;
-            DfmProp *props = NULL;
-            int nprops = 0;
-            read_props(r, &props, &nprops);
-            if (n == cap) {
-                cap = cap ? cap * 2 : 4;
-                items = xrealloc(items, (size_t)cap * sizeof(*items));
-            }
-            value_init(&items[n], DFM_LIST);
-            items[n].count = nprops;
-            items[n].items = xcalloc((size_t)nprops + 1, sizeof(DfmValue));
-            for (int i = 0; i < nprops; i++) {
-                value_init(&items[n].items[i], DFM_STR);
-                items[n].items[i].s = xstrdup(props[i].name);
-                value_free(&props[i].v);
-                free(props[i].name);
-            }
-            free(props);
-            n++;
-        }
-        out->items = items;
-        out->count = n;
-        return true;
-    }
-    case 13:
-        value_init(out, DFM_FLOAT);
-        out->f = rf32(r);
-        return true;
-    case 14: {
-        int32_t hi = ri32(r), lo = ri32(r);
-        int64_t v = ((int64_t)hi << 32) | (uint32_t)lo;
-        value_init(out, DFM_FLOAT);
-        out->f = (double)v / 10000.0;
-        return true;
-    }
-    case 15:
-        value_init(out, DFM_FLOAT);
-        out->f = rf64(r);
-        return true;
-    case 16: {
-        int32_t n = ri32(r);
-        if (n < 0)
-            n = 0;
-        unsigned char *raw = rraw(r, (size_t)n * 2);
-        value_init(out, DFM_STR);
-        utf16_to_utf8(raw, n, &out->s);
-        free(raw);
-        return true;
-    }
-    case 17: {
-        int32_t hi = ri32(r), lo = ri32(r);
-        value_init(out, DFM_INT);
-        out->i = (int64_t)(((uint64_t)(uint32_t)hi << 32) | (uint32_t)lo);
-        return true;
-    }
-    case 18: {
-        int32_t n = ri32(r);
-        if (n < 0)
-            n = 0;
-        unsigned char *raw = rraw(r, (size_t)n);
-        value_init(out, DFM_STR);
-        out->s = (char *)raw;
-        return true;
-    }
-    case 19:
-        value_init(out, DFM_FLOAT);
-        out->f = rf64(r);
-        return true;
     default:
-        value_init(out, DFM_NULL);
-        return false;
+        r->i = start;
+        fail(r, "value type %u is not a Delphi 1 TValueType (0-11)", t);
+        return;
     }
+}
+
+static void props_free(DfmProp *props, int n)
+{
+    for (int k = 0; k < n; k++) {
+        free(props[k].name);
+        value_free(&props[k].v);
+    }
+    free(props);
 }
 
 static void value_free(DfmValue *v)
@@ -327,34 +260,39 @@ static void value_free(DfmValue *v)
         return;
     free(v->s);
     free(v->bin);
-    for (int i = 0; i < v->count; i++)
-        value_free(&v->items[i]);
+    for (int k = 0; k < v->count; k++)
+        value_free(&v->items[k]);
     free(v->items);
     memset(v, 0, sizeof(*v));
 }
 
-static DfmComponent *read_component(Reader *r, bool top_level)
+static void component_free(DfmComponent *c);
+
+static DfmComponent *read_component(Reader *r, int depth)
 {
     DfmComponent *c = xcalloc(1, sizeof(*c));
-    if (top_level) {
-        /* signature already consumed */
+    if (depth > MAX_DEPTH) {
+        fail(r, "components nested deeper than %d", MAX_DEPTH);
+        return c;
     }
-    c->cls = rstring(r);
-    c->name = rstring(r);
-    read_props(r, &c->props, &c->nprops);
-
+    c->cls = rshortstring(r, NULL);
+    c->name = rshortstring(r, NULL);
+    read_props(r, &c->props, &c->nprops, depth);
     int cap = 0;
-    for (;;) {
-        unsigned char cls_first = r->i < r->len ? r->b[r->i] : 0;
-        if (cls_first == 0) {
-            ru8(r);
+    while (!r->failed) {
+        if (r->i >= r->len) {
+            fail(r, "component %s ends without its child list terminator", c->name);
+            break;
+        }
+        if (r->b[r->i] == 0) {
+            r->i++;
             break;
         }
         if (c->nchildren == cap) {
             cap = cap ? cap * 2 : 4;
             c->children = xrealloc(c->children, (size_t)cap * sizeof(*c->children));
         }
-        c->children[c->nchildren++] = read_component(r, false);
+        c->children[c->nchildren++] = read_component(r, depth + 1);
     }
     return c;
 }
@@ -365,40 +303,55 @@ static void component_free(DfmComponent *c)
         return;
     free(c->cls);
     free(c->name);
-    for (int i = 0; i < c->nprops; i++) {
-        free(c->props[i].name);
-        value_free(&c->props[i].v);
-    }
-    free(c->props);
-    for (int i = 0; i < c->nchildren; i++)
-        component_free(c->children[i]);
+    props_free(c->props, c->nprops);
+    for (int k = 0; k < c->nchildren; k++)
+        component_free(c->children[k]);
     free(c->children);
     free(c);
 }
 
-DfmComponent **dfm_parse(const unsigned char *data, size_t len, int *count_out)
+DfmComponent **dfm_parse_checked(const unsigned char *data, size_t len, int *count_out,
+                                 char *err, size_t errlen)
 {
     DfmComponent **recs = NULL;
     int n = 0, cap = 0;
-    size_t i = 0;
-    while (i < len) {
-        if (len - i >= 4 && memcmp(data + i, "TPF0", 4) == 0) {
-            Reader r = {data, len, i + 4};
-            DfmComponent *c = read_component(&r, true);
-            i = r.i;
-            if (n == cap) {
-                cap = cap ? cap * 2 : 8;
-                recs = xrealloc(recs, (size_t)cap * sizeof(*recs));
-            }
-            recs[n++] = c;
-        } else if (data[i] == 0) {
-            i++;
-        } else {
-            /* Unknown padding; skip a byte to stay permissive. */
-            i++;
+    Reader r = {data, len, 0, false, err, errlen};
+    if (err && errlen)
+        err[0] = 0;
+    while (r.i < len && !r.failed) {
+        if (data[r.i] == 0) {
+            r.i++;
+            continue;
         }
+        if (len - r.i < 4 || memcmp(data + r.i, "TPF0", 4) != 0) {
+            fail(&r, "expected a TPF0 record, found byte %02X", data[r.i]);
+            break;
+        }
+        r.i += 4;
+        DfmComponent *c = read_component(&r, 0);
+        if (n == cap) {
+            cap = cap ? cap * 2 : 8;
+            recs = xrealloc(recs, (size_t)cap * sizeof(*recs));
+        }
+        recs[n++] = c;
+    }
+    if (!r.failed && n == 0)
+        fail(&r, "no TPF0 records");
+    if (r.failed) {
+        dfm_free(recs, n);
+        *count_out = 0;
+        return NULL;
     }
     *count_out = n;
+    return recs;
+}
+
+DfmComponent **dfm_parse(const unsigned char *data, size_t len, int *count_out)
+{
+    char err[256];
+    DfmComponent **recs = dfm_parse_checked(data, len, count_out, err, sizeof(err));
+    if (!recs)
+        log_warn("DFM: %s", err);
     return recs;
 }
 
@@ -406,8 +359,8 @@ void dfm_free(DfmComponent **recs, int count)
 {
     if (!recs)
         return;
-    for (int i = 0; i < count; i++)
-        component_free(recs[i]);
+    for (int k = 0; k < count; k++)
+        component_free(recs[k]);
     free(recs);
 }
 
@@ -415,9 +368,9 @@ DfmValue *dfm_prop(const DfmComponent *c, const char *name)
 {
     if (!c)
         return NULL;
-    for (int i = 0; i < c->nprops; i++)
-        if (strcmp(c->props[i].name, name) == 0)
-            return (DfmValue *)&c->props[i].v;
+    for (int k = 0; k < c->nprops; k++)
+        if (strcmp(c->props[k].name, name) == 0)
+            return (DfmValue *)&c->props[k].v;
     return NULL;
 }
 
@@ -453,10 +406,10 @@ const char *dfm_str(const DfmComponent *c, const char *name, const char *def)
 
 bool dfm_has(const DfmValue *v, const char *s)
 {
-    if (!v || v->type != DFM_LIST)
+    if (!v || (v->type != DFM_SET && v->type != DFM_LIST))
         return false;
-    for (int i = 0; i < v->count; i++)
-        if (v->items[i].type == DFM_STR && strcmp(v->items[i].s, s) == 0)
+    for (int k = 0; k < v->count; k++)
+        if (v->items[k].type == DFM_STR && strcmp(v->items[k].s, s) == 0)
             return true;
     return false;
 }

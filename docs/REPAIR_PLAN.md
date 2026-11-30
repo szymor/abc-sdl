@@ -220,6 +220,28 @@ behaviour out of `modules.c`/`scene.c` into the front end mapping. Mark ESC/F11/
 additions. Move every D2 "port fix" behind a switch (off by default under the default bar).
 
 ### R6 — Core/tool split and formats cross-check
+
+*Status 2026-11-30: first half done (formats, core, checks); the player-side items are open.*
+- *CMake builds a headless `abc_core` static library (util, dfm, ne, bmp, wav, midi; no SDL), the
+  player on top of it, and `abc-tool` (`dump-scene`, `dump-bmp`, `dump-wav`, `dump-cursor`,
+  `dump-midi`, `self-test`).*
+- *`src/bmp.c` is the port's own DIB decoder (1/4/8/24 bpp, RLE8/RLE4) and the player now uses it
+  instead of `SDL_LoadBMP`; all 294 scenes render pixel-identical to before. Palette indices past
+  a short palette (9 bitmaps) stay black, labelled as a port rule for R3 to confirm.*
+- *`src/dfm.c` is strict: any truncation, stray byte between records or value type outside Delphi
+  1's `TValueType` 0–11 fails the parse with its byte offset (types 12+ never occur on the disc;
+  abc-re's `dfm.py` numbers them differently from Delphi's enum, a note for abc-re). Sets are a
+  separate type. `src/wav.c` checks every RIFF header before SDL_mixer sees it.*
+- *Checks: `abc-tool self-test` parses all 294 scenes (6330 records), 3976 bitmaps, 2261 embedded
+  and 854 loose WAVs, 16 MIDI files and the cursors, and checks that truncated copies fail with a
+  message; clean under ASan/UBSan. `tools/check_formats.py` matches the canonical DFM dump with
+  abc-re's `dfm.py` and every bitmap's size, palette and pixels with Pillow on all 294 scenes.
+  Both run in `tests/run.sh`.*
+- *C17 with extensions off, `-Wpedantic -Wshadow`: clean.*
+- *Open: the ISO 9660 back end, remembering the data path under `SDL_GetPrefPath()` with a
+  first-run file dialog, dropping the `ABC.INI` and `docs/abc-re/abc` fallbacks from release
+  builds, and the viewer mode.*
+
 Split the CMake build into a headless `abc_core` library (util, dfm, NE resource reader, BMP/WAV
 readers) and the player; add `abc-tool` with `dump-scene`, `dump-bmp`, `dump-cursor`,
 `self-test`. Emit a canonical DFM dump from both `dfm.c` and `abc-re/tools/dfm.py` and `cmp` over all

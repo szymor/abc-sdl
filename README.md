@@ -48,7 +48,7 @@ clicks and returned to the expected word scene.
 
 Requirements:
 
-* C11 and C++17 compilers (C++ only for the bundled ymfm OPL3 emulator), CMake ≥ 3.20
+* C17 and C++17 compilers (C++ only for the bundled ymfm OPL3 emulator), CMake ≥ 3.20
 * SDL3, SDL3_image, SDL3_mixer
 * FFmpeg development libraries (libavformat/avcodec/swscale/swresample) for AVI
 * Nothing extra for music: the OPL3 emulator (ymfm) and the FM instrument bank
@@ -170,7 +170,10 @@ independent `mido` library.
 
 ```
 src/main.c      args, scene manager loop, window/canvas scaling, script runner
-src/dfm.c       Delphi binary DFM (TPF0) parser
+src/dfm.c       Delphi binary DFM (TPF0) parser (strict; fails with the byte offset)
+src/bmp.c       DIB decoder for the embedded bitmaps (checked against Pillow)
+src/wav.c       RIFF WAVE header check for the disc's sounds
+src/tool/       abc-tool: headless dumps and self-test of all disc formats
 src/scene.c     FRM loader → components, bitmaps/masks, rendering, hit testing,
                 generic component state machine, transitions
 src/modules.c   per-module behaviour for all 10 module families
@@ -185,8 +188,12 @@ src/util.c      file loading, case-insensitive Windows path resolution
 src/ne.c        Win16 NE resource reader (cursors from the user's ABC.EXE)
 src/platform/   Android/desktop paths, content roots, audio-focus bridge
 android/        Gradle project, content importer, Java activity/bridge
-tools/          Android deps/FFmpeg builds, launcher icon
+tools/          Android deps/FFmpeg builds, launcher icon, format cross-checks
+                (check_formats.py, midi_dump.py), bank and photo generators
 ```
+
+The format readers (util, dfm, ne, bmp, wav, midi) build as the headless
+`abc_core` library, shared by the player and `abc-tool`.
 
 The engine mirrors the original's component semantics:
 

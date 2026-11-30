@@ -1,5 +1,7 @@
 #include "scene.h"
+#include "bmp.h"
 #include "ne.h"
+#include "wav.h"
 #include "font.h"
 #include "util.h"
 
@@ -9,17 +11,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
-static int le32(const unsigned char *p)
-{
-    return (int)((uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-                 ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
-}
-
-static int le16(const unsigned char *p)
-{
-    return (int)((unsigned)p[0] | ((unsigned)p[1] << 8));
-}
 
 static bool file_exists(const char *path)
 {
@@ -103,106 +94,52 @@ static void scene_apply_cursor(Scene *s)
     }
 }
 
-static const unsigned char *bmp_trim(const unsigned char *d, int n, int *out_len)
+/* Decode a DFM picture property with the checked decoder (src/bmp.c).
+   Logs and returns false on malformed data. */
+static bool decode_blob(const DfmValue *v, BmpImage *img)
 {
-    if (!d || n <= 0)
-        return NULL;
-    if (n >= 2 && d[0] == 'B' && d[1] == 'M') {
-        *out_len = n;
-        return d;
+    if (!v || v->type != DFM_BIN)
+        return false;
+    const uint8_t *p;
+    size_t len;
+    char err[160];
+    if (!bmp_unwrap(v->bin, (size_t)v->bin_len, &p, &len, err, sizeof(err)) ||
+        !bmp_decode(p, len, img, err, sizeof(err))) {
+        log_warn("bitmap: %s", err);
+        return false;
     }
-    if (n >= 12 && memcmp(d, "\x07TBitmap", 8) == 0) {
-        int len = le32(d + 8);
-        if (len > n - 12 || len <= 0)
-            len = n - 12;
-        *out_len = len;
-        return d + 12;
-    }
-    if (n >= 6 && d[4] == 'B' && d[5] == 'M') {
-        int len = le32(d);
-        if (len > n - 4 || len <= 0)
-            len = n - 4;
-        *out_len = len;
-        return d + 4;
-    }
-    return NULL;
-}
-
-/* Some original 8-bpp bitmaps declare fewer than 256 palette entries but
-   still use the missing high indices (usually for black outlines).  SDL3
-   rejects those, so pad the palette with black entries and retry. */
-static const unsigned char *bmp_pad_palette(const unsigned char *p, int len,
-                                            int *out_len, unsigned char **alloc)
-{
-    *alloc = NULL;
-    if (len < 54)
-        return NULL;
-    int hdr = le32(p + 14);
-    int bpp = le16(p + 28);
-    int ncol = le32(p + 46);
-    int off = le32(p + 10);
-    if (hdr != 40 || bpp != 8 || ncol < 1 || ncol >= 256 ||
-        off != 54 + ncol * 4 || off > len)
-        return NULL;
-    bool used = false;
-    for (int i = off; i < len; i++) {
-        if ((unsigned char)p[i] >= ncol) {
-            used = true;
-            break;
-        }
-    }
-    if (!used)
-        return NULL;
-    int pad = (256 - ncol) * 4;
-    unsigned char *q = xmalloc((size_t)len + (size_t)pad);
-    memcpy(q, p, (size_t)off);
-    memset(q + off, 0, (size_t)pad);
-    memcpy(q + off + pad, p + off, (size_t)(len - off));
-    int size = le32(q + 2);
-    int data = le32(q + 10);
-    if (size <= 0 || size > len)
-        size = len;
-    size += pad;
-    data += pad;
-    q[2] = (unsigned char)(size & 0xFF);
-    q[3] = (unsigned char)((size >> 8) & 0xFF);
-    q[4] = (unsigned char)((size >> 16) & 0xFF);
-    q[5] = (unsigned char)((size >> 24) & 0xFF);
-    q[10] = (unsigned char)(data & 0xFF);
-    q[11] = (unsigned char)((data >> 8) & 0xFF);
-    q[12] = (unsigned char)((data >> 16) & 0xFF);
-    q[13] = (unsigned char)((data >> 24) & 0xFF);
-    q[46] = 0;
-    q[47] = 1; /* biClrUsed = 256 */
-    q[48] = q[49] = 0;
-    *out_len = len + pad;
-    *alloc = q;
-    return q;
+    return true;
 }
 
 static SDL_Surface *bmp_surface(DfmValue *v)
 {
-    if (!v || v->type != DFM_BIN)
+    BmpImage img;
+    if (!decode_blob(v, &img))
         return NULL;
-    int len = 0;
-    const unsigned char *p = bmp_trim(v->bin, v->bin_len, &len);
-    if (!p)
-        return NULL;
-    SDL_IOStream *io = SDL_IOFromConstMem(p, (size_t)len);
-    if (!io)
-        return NULL;
-    SDL_Surface *surf = SDL_LoadBMP_IO(io, true);
-    if (surf)
-        return surf;
-    unsigned char *alloc = NULL;
-    int plen = 0;
-    const unsigned char *padded = bmp_pad_palette(p, len, &plen, &alloc);
-    if (!padded)
-        return NULL;
-    io = SDL_IOFromConstMem(padded, (size_t)plen);
-    if (io)
-        surf = SDL_LoadBMP_IO(io, true);
-    free(alloc);
+    SDL_Surface *surf = NULL;
+    if (img.indexed) {
+        surf = SDL_CreateSurface(img.w, img.h, SDL_PIXELFORMAT_INDEX8);
+        SDL_Palette *pal = surf ? SDL_CreateSurfacePalette(surf) : NULL;
+        if (pal) {
+            SDL_Color cols[256];
+            for (int i = 0; i < 256; i++)
+                cols[i] = (SDL_Color){img.palette[i][0], img.palette[i][1], img.palette[i][2], 255};
+            SDL_SetPaletteColors(pal, cols, 0, 256);
+            for (int y = 0; y < img.h; y++)
+                memcpy((uint8_t *)surf->pixels + (size_t)y * surf->pitch,
+                       img.index + (size_t)y * img.w, (size_t)img.w);
+        } else if (surf) {
+            SDL_DestroySurface(surf);
+            surf = NULL;
+        }
+    } else {
+        surf = SDL_CreateSurface(img.w, img.h, SDL_PIXELFORMAT_RGB24);
+        if (surf)
+            for (int y = 0; y < img.h; y++)
+                memcpy((uint8_t *)surf->pixels + (size_t)y * surf->pitch,
+                       img.rgb + (size_t)y * img.w * 3, (size_t)img.w * 3);
+    }
+    bmp_free(&img);
     return surf;
 }
 
@@ -370,26 +307,17 @@ static SDL_Texture *texture_from_surface(SDL_Renderer *r, SDL_Surface *surf, int
    black silhouette, so the bit meaning has to come from the palette. */
 static bool mask_has_black_index0(DfmValue *v)
 {
-    if (!v || v->type != DFM_BIN)
+    BmpImage img;
+    if (!decode_blob(v, &img))
         return false;
-    int len = 0;
-    const unsigned char *p = bmp_trim(v->bin, v->bin_len, &len);
-    if (!p || len < 62)
-        return false;
-    int off = le32(p + 10);
-    int ncol = le32(p + 46);
-    if (ncol == 0)
-        ncol = 2;
-    if (ncol < 2 || off < 54 + ncol * 4 || 54 + ncol * 4 > len)
-        return false;
-    const unsigned char *p0 = p + 54;
-    const unsigned char *p1 = p + 58;
-    bool b0 = p0[0] == 0 && p0[1] == 0 && p0[2] == 0;
-    bool w1 = p1[0] == 255 && p1[1] == 255 && p1[2] == 255;
-    return b0 && w1;
+    bool r = img.bpp == 1 && img.ncolors >= 2 &&
+             img.palette[0][0] == 0 && img.palette[0][1] == 0 && img.palette[0][2] == 0 &&
+             img.palette[1][0] == 255 && img.palette[1][1] == 255 && img.palette[1][2] == 255;
+    bmp_free(&img);
+    return r;
 }
 
-/* Decode a 1-bpp BMP blob to a byte-per-pixel mask.
+/* Decode a 1-bpp BMP blob to a byte-per-pixel mask (1 = palette index 1).
    flip=true gives screen/top-down rows; flip=false keeps BMP (bottom-up)
    row order, which is what TLabirynt's entrance coordinates use. */
 static unsigned char *mask_from_blob(DfmValue *v, int *w, int *h, bool flip, bool *shape)
@@ -397,37 +325,23 @@ static unsigned char *mask_from_blob(DfmValue *v, int *w, int *h, bool flip, boo
     *w = *h = 0;
     if (shape)
         *shape = false;
-    if (!v || v->type != DFM_BIN)
+    BmpImage img;
+    if (!decode_blob(v, &img))
         return NULL;
-    int len = 0;
-    const unsigned char *p = bmp_trim(v->bin, v->bin_len, &len);
-    if (!p || len < 54)
+    if (img.bpp != 1) {
+        bmp_free(&img);
         return NULL;
-    int off = le32(p + 10);
-    int W = le32(p + 18);
-    int H = le32(p + 22);
-    int bpp = le16(p + 28);
-    if (W <= 0 || H == 0 || bpp != 1)
-        return NULL;
-    int topdown = H < 0;
-    if (H < 0)
-        H = -H;
-    int stride = ((W + 31) / 32) * 4;
-    if (off < 0 || off + stride * H > len)
-        return NULL;
+    }
+    int W = img.w, H = img.h;
     unsigned char *mask = xcalloc((size_t)W * (size_t)H, 1);
     int count = 0;
     int minx = W, miny = H, maxx = -1, maxy = -1;
     for (int y = 0; y < H; y++) {
-        int src_y;
-        if (flip)
-            src_y = topdown ? y : H - 1 - y;
-        else
-            src_y = y;
-        const unsigned char *row = p + off + (size_t)src_y * stride;
+        /* img rows are top-down; flip=false wants the file's bottom-up order. */
+        int src_y = flip ? y : H - 1 - y;
+        const uint8_t *row = img.index + (size_t)src_y * W;
         for (int x = 0; x < W; x++) {
-            int bit = (row[x / 8] >> (7 - (x % 8))) & 1;
-            if (bit) {
+            if (row[x]) {
                 mask[y * W + x] = 1;
                 count++;
                 if (x < minx) minx = x;
@@ -437,6 +351,7 @@ static unsigned char *mask_from_blob(DfmValue *v, int *w, int *h, bool flip, boo
             }
         }
     }
+    bmp_free(&img);
     *w = W;
     *h = H;
     if (shape) {
@@ -453,8 +368,12 @@ static MIX_Audio *wave_blob(DfmValue *v)
 {
     if (!v || v->type != DFM_BIN || v->bin_len < 12)
         return NULL;
-    if (memcmp(v->bin, "RIFF", 4) != 0)
+    WavInfo info;
+    char err[160];
+    if (!wav_parse(v->bin, (size_t)v->bin_len, &info, err, sizeof(err))) {
+        log_warn("embedded WAV: %s", err);
         return NULL;
+    }
     return audio_load_mem(v->bin, v->bin_len);
 }
 
@@ -1481,18 +1400,18 @@ Scene *scene_load(SDL_Renderer *r, const char *data_root, const char *addon_root
            back at 3135, so they are dead controls; keep them inactive rather
            than inventing a destination.  Their artwork stays in tlo. */
         Comp *l = scene_find(s, "browWyrL");
-        Comp *r = scene_find(s, "browWyrP");
+        Comp *rt = scene_find(s, "browWyrP");
         if (l) {
             l->visible = l->visible0 = false;
             l->modal_set = false;
             l->auto_click_exit = false;
             l->hover_lock = true;
         }
-        if (r) {
-            r->visible = r->visible0 = false;
-            r->modal_set = false;
-            r->auto_click_exit = false;
-            r->hover_lock = true;
+        if (rt) {
+            rt->visible = rt->visible0 = false;
+            rt->modal_set = false;
+            rt->auto_click_exit = false;
+            rt->hover_lock = true;
         }
         if (getenv("ABC_DEBUG"))
             log_info("YETI word arrows disabled");
@@ -1522,11 +1441,11 @@ Scene *scene_load(SDL_Renderer *r, const char *data_root, const char *addon_root
             set_arrow_click_sound(s, l, "\\WAV\\46cm.WAV");
         }
     } else if (id == 3050) {
-        Comp *r = scene_find(s, "browWyrP");
-        if (r) {
-            r->modal_set = true;
-            r->modal_result = 3046;
-            set_arrow_click_sound(s, r, "\\WAV\\46ck.WAV");
+        Comp *rt = scene_find(s, "browWyrP");
+        if (rt) {
+            rt->modal_set = true;
+            rt->modal_result = 3046;
+            set_arrow_click_sound(s, rt, "\\WAV\\46ck.WAV");
         }
     }
 

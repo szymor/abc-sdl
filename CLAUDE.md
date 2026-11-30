@@ -34,6 +34,10 @@ DATA="$DATA" tests/run.sh
 ```
 
 ```bash
+./build/abc-tool self-test "$DATA" && python3 tools/check_formats.py build/abc-tool "$DATA"
+```
+
+```bash
 SDL_VIDEODRIVER=dummy ./build/abc-sdl --data "$DATA" --mute --shot 3016 --out /tmp/3016.png
 ```
 

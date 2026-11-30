@@ -8,6 +8,7 @@
 #include "fmsynth.h"
 #include "midi.h"
 #include "opl.h"
+#include "wav.h"
 
 bool audio_enabled = false;
 
@@ -194,7 +195,24 @@ MIX_Audio *audio_load_file(const char *path)
     for (int i = 0; i < cache_count; i++)
         if (strcmp(cache[i].path, path) == 0)
             return cache[i].audio;
-    MIX_Audio *a = MIX_LoadAudio(mixer, path, true);
+    MIX_Audio *a = NULL;
+    if (str_iends(path, ".wav")) {
+        /* Check the header before SDL_mixer sees the file (src/wav.c). */
+        size_t len = 0;
+        unsigned char *buf = read_file(path, &len);
+        WavInfo info;
+        char err[160];
+        if (!buf || !wav_parse(buf, len, &info, err, sizeof(err))) {
+            log_warn("cannot load audio %s: %s", path, buf ? err : "unreadable");
+            free(buf);
+            return NULL;
+        }
+        SDL_IOStream *io = SDL_IOFromConstMem(buf, len);
+        a = io ? MIX_LoadAudio_IO(mixer, io, true, true) : NULL;
+        free(buf);
+    } else {
+        a = MIX_LoadAudio(mixer, path, true);
+    }
     if (!a) {
         log_warn("cannot load audio %s: %s", path, SDL_GetError());
         return NULL;

@@ -23,6 +23,19 @@ fi
 echo "== data validation"
 "$BIN" --data "$DATA" --validate
 
+echo "== format readers (abc-tool)"
+TOOL=${TOOL:-$(dirname "$BIN")/abc-tool}
+"$TOOL" self-test "$DATA" > "$TMP/selftest.txt"
+grep -q "self-test: ok" "$TMP/selftest.txt"
+if python3 -c 'import PIL' 2>/dev/null; then
+    python3 "$ROOT/tools/check_formats.py" "$TOOL" "$DATA" > "$TMP/formats.txt"
+    echo "   every scene, bitmap, WAV, MIDI and cursor parses; truncated copies fail cleanly;"
+    echo "   DFM dumps match abc-re's dfm.py and bitmaps match Pillow for all 294 scenes"
+else
+    echo "   every scene, bitmap, WAV, MIDI and cursor parses; truncated copies fail cleanly"
+    echo "   (Pillow not installed: DFM/BMP cross-check skipped)"
+fi
+
 echo "== MIDI music (OPL3 FM)"
 MIDIDIR=$(find "$DATA" -maxdepth 1 -iname midi -type d | head -n1)
 n=0

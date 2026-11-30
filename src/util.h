@@ -35,6 +35,10 @@ bool path_exists(const char *path);
 /* Join root + "/" + rel. */
 char *path_join(const char *root, const char *rel);
 
+/* CRC-32 (IEEE 802.3, as zlib.crc32); pass 0 to start, the result to
+   continue. */
+uint32_t crc32_update(uint32_t crc, const void *data, size_t len);
+
 /* Create directory (ignoring EEXIST). */
 int mkdir_p(const char *path);
 

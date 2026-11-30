@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(abc_sdl C CXX)
 
-set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS ON)
+set(CMAKE_C_EXTENSIONS OFF)
+# Plain C17 hides POSIX names (dirent, strcasecmp, mkdir); ask for them.
+add_compile_definitions(_POSIX_C_SOURCE=200809L)
 # C++ only for the vendored ymfm OPL3 emulator and its C wrapper (src/opl.cpp).
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,20 +15,32 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
-add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wno-unused-parameter)
+
+# abc_core: the disc format readers, headless (no SDL).  Shared by the
+# player and abc-tool.
+set(ABC_CORE_SOURCES
+  src/util.c
+  src/dfm.c
+  src/ne.c
+  src/bmp.c
+  src/wav.c
+  src/midi.c
+)
+add_library(abc_core STATIC ${ABC_CORE_SOURCES})
+target_include_directories(abc_core PUBLIC src)
+if(NOT WIN32)
+  target_link_libraries(abc_core PUBLIC m)
+endif()
 
 set(ABC_SOURCES
   src/main.c
-  src/util.c
-  src/dfm.c
   src/audio.c
   src/scene.c
   src/modules.c
   src/font.c
   src/video.c
-  src/ne.c
   src/recipes.c
-  src/midi.c
   src/fmsynth.c
   src/opl.cpp
   src/platform/platform.c
@@ -50,6 +64,7 @@ if(ANDROID)
   target_compile_definitions(main PRIVATE ABC_ANDROID=1 __ANDROID__=1)
   target_include_directories(main PRIVATE src third_party/ymfm)
   target_link_libraries(main PRIVATE
+    abc_core
     SDL3::SDL3
     SDL3_image::SDL3_image
     SDL3_mixer::SDL3_mixer
@@ -84,6 +99,7 @@ else()
   add_executable(abc-sdl ${ABC_SOURCES})
   target_include_directories(abc-sdl PRIVATE src third_party/ymfm)
   target_link_libraries(abc-sdl PRIVATE
+    abc_core
     PkgConfig::SDL3
     PkgConfig::SDL3_IMAGE
     PkgConfig::SDL3_MIXER
@@ -97,4 +113,10 @@ else()
   else()
     message(STATUS "FFmpeg not found - AVI playback disabled")
   endif()
+endif()
+
+# abc-tool: headless format dumps and self-test (desktop only).
+if(NOT ANDROID)
+  add_executable(abc-tool src/tool/abc_tool.c)
+  target_link_libraries(abc-tool PRIVATE abc_core)
 endif()

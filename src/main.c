@@ -835,10 +835,10 @@ int main(int argc, char **argv)
                 log_info("touch down %d,%d", lx, ly);
                 touch.lx = lx;
                 touch.ly = ly;
-                int ww = 0, wh = 0;
-                SDL_GetWindowSizeInPixels(window, &ww, &wh);
-                touch.down_x = ev.tfinger.x * (float)ww;
-                touch.down_y = ev.tfinger.y * (float)wh;
+                int pw = 0, ph = 0;
+                SDL_GetWindowSizeInPixels(window, &pw, &ph);
+                touch.down_x = ev.tfinger.x * (float)pw;
+                touch.down_y = ev.tfinger.y * (float)ph;
                 touch.dragged = false;
                 touch.reveal_only = false;
                 touch.train_gesture = false;
@@ -868,10 +868,10 @@ int main(int argc, char **argv)
                 int lx = -1, ly = -1;
                 if (!map_touch(window, &dst, ev.tfinger.x, ev.tfinger.y, &lx, &ly))
                     break;
-                int ww = 0, wh = 0;
-                SDL_GetWindowSizeInPixels(window, &ww, &wh);
-                float wx = ev.tfinger.x * (float)ww;
-                float wy = ev.tfinger.y * (float)wh;
+                int pw = 0, ph = 0;
+                SDL_GetWindowSizeInPixels(window, &pw, &ph);
+                float wx = ev.tfinger.x * (float)pw;
+                float wy = ev.tfinger.y * (float)ph;
                 float dx = wx - touch.down_x;
                 float dy = wy - touch.down_y;
                 if (dx * dx + dy * dy > 12.0f * 12.0f)
