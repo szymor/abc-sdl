@@ -27,7 +27,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 ```
 
 ```bash
-./build/abc-sdl --data "$DATA" --validate
+./build/abc-tool self-test "$DATA"
 ```
 
 ```bash

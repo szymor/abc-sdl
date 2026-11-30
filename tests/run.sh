@@ -22,12 +22,14 @@ if [ ! -d "$DATA/FRM" ]; then
 fi
 
 echo "== data validation"
-"$BIN" --data "$DATA" --validate
+TOOL=${TOOL:-$(dirname "$BIN")/abc-tool}
+if [ ! -x "$TOOL" ]; then
+    echo "missing $TOOL - build the project first" >&2
+    exit 1
+fi
+"$TOOL" self-test "$DATA"
 
 echo "== format readers (abc-tool)"
-TOOL=${TOOL:-$(dirname "$BIN")/abc-tool}
-"$TOOL" self-test "$DATA" > "$TMP/selftest.txt"
-grep -q "self-test: ok" "$TMP/selftest.txt"
 if python3 -c 'import PIL' 2>/dev/null; then
     python3 "$ROOT/tools/check_formats.py" "$TOOL" "$DATA" > "$TMP/formats.txt"
     echo "   every scene, bitmap, WAV, MIDI and cursor parses; truncated copies fail cleanly;"
@@ -73,9 +75,13 @@ fi
 echo "== viewer"
 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --view 3046/rzecz --out "$TMP/view.png" \
     > "$TMP/view.log" 2>&1
+[ -s "$TMP/view.png" ]
 python3 - "$TMP/view.png" <<'PY'
 import sys
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:          # Pillow is optional: the PNG exists, that is enough
+    sys.exit(0)
 im = Image.open(sys.argv[1]).convert("RGB")
 assert im.size == (640, 480)
 # The 211x143 IGLO picture fills the middle; the corners show the checkerboard.
@@ -87,12 +93,12 @@ echo "== MIDI music (OPL3 FM)"
 MIDIDIR=$(find "$DATA" -maxdepth 1 -iname midi -type d | head -n1)
 n=0
 for f in "$MIDIDIR"/*.[Mm][Ii][Dd]; do
-    "$BIN" --midi-dump "$f" > "$TMP/mididump.txt"
+    "$TOOL" dump-midi "$f" > "$TMP/mididump.txt"
     [ "$(grep -vc '^#' "$TMP/mididump.txt")" -gt 100 ]
     n=$((n + 1))
 done
 [ "$n" -eq 16 ]
-"$BIN" --midi-render "$MIDIDIR/LIT2.MID" --out "$TMP/lit2.wav" > /dev/null 2>&1
+"$TOOL" render-midi "$MIDIDIR/LIT2.MID" "$TMP/lit2.wav" > /dev/null
 python3 - "$TMP/lit2.wav" <<'PY'
 import array, sys, wave
 w = wave.open(sys.argv[1])
@@ -102,7 +108,7 @@ peak = max(abs(x) for x in a)
 assert 2000 < peak < 32767, peak   # audible, not clipped
 PY
 if python3 -c 'import mido' 2>/dev/null; then
-    python3 "$ROOT/tools/midi_dump.py" --compare "$BIN" "$MIDIDIR" > "$TMP/midicmp.txt"
+    python3 "$ROOT/tools/midi_dump.py" --compare "$TOOL" "$MIDIDIR" > "$TMP/midicmp.txt"
     echo "   all 16 MIDI files parse; event streams match mido; FM render is audible"
 else
     echo "   all 16 MIDI files parse; FM render is audible (mido not installed: stream check skipped)"

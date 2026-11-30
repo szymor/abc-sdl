@@ -252,6 +252,10 @@ additions. Move every D2 "port fix" behind a switch (off by default under the de
 - *Viewer mode: `abc-sdl --view [SCENE[/COMPONENT] | AVI/NAME.AVI]` shows every bitmap of a scene
   decoded by `src/bmp.c`, unkeyed, with size, depth, palette and frames (Space animates), or plays
   a clip; `--view NAME --out FILE.png` writes one view.*
+- *Command line (2026-11-30): `--validate`, `--midi-dump` and `--midi-render` moved out of the game
+  into `abc-tool` (`self-test`, `dump-midi`, `render-midi`; the FM synth now lives in `abc_core`);
+  `$ABC_ADDON` dropped (`--addon` covers it); number options are checked; `--help` groups playing
+  and development options and lists every script command.*
 - *Open: Android still imports a folder; picking an image there through SDL's file dialog and
   reading it in place (persisted URI permission) is left for later (R9 or a follow-up).*
 

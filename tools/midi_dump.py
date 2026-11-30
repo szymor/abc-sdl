@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Reference MIDI event dump for checking src/midi.c (REPAIR_PLAN R2).
 
-Prints the same format as `abc-sdl --midi-dump FILE`: one line per channel
+Prints the same format as `abc-tool dump-midi FILE`: one line per channel
 event, "<tick> <time_us> <status> <d1> <d2>", merged over all tracks in time
 order, with times from the file's tempo map.  Uses the independent `mido`
 library (pip install mido), so the two parsers share no code.
 
     python3 tools/midi_dump.py FILE.MID
-    python3 tools/midi_dump.py --compare BUILD/abc-sdl DIR_WITH_MID_FILES
+    python3 tools/midi_dump.py --compare BUILD/abc-tool DIR_WITH_MID_FILES
 """
 
 import argparse
@@ -54,7 +54,7 @@ def compare(binary: str, folder: str) -> int:
     files = sorted(p for p in Path(folder).iterdir() if p.suffix.lower() == ".mid")
     for p in files:
         ref = dump(str(p))
-        got = parse_port(subprocess.run([binary, "--midi-dump", str(p)], check=True,
+        got = parse_port(subprocess.run([binary, "dump-midi", str(p)], check=True,
                                         capture_output=True, text=True).stdout)
         ok = len(ref) == len(got) and all(
             a[0] == b[0] and abs(a[1] - b[1]) <= 1 and a[2:] == b[2:] for a, b in zip(ref, got))

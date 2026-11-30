@@ -9,7 +9,11 @@
      abc-tool dump-wav FILE.FRM|.WAV   every embedded or loose WAV header
      abc-tool dump-cursor ABC.EXE NAME cursor size, hotspot and bit masks
      abc-tool dump-midi FILE.MID       merged MIDI event list
-     abc-tool self-test DATA           parse everything on the disc, then
+     abc-tool render-midi FILE.MID OUT.WAV
+                                       play a MIDI file through the OPL3
+                                       synth into a WAV file
+     abc-tool self-test DATA           parse everything on the disc (folder
+                                       or CD image), then
                                        check that truncated copies fail
                                        cleanly */
 #include <stdio.h>
@@ -18,8 +22,10 @@
 
 #include "bmp.h"
 #include "dfm.h"
+#include "fmsynth.h"
 #include "midi.h"
 #include "ne.h"
+#include "opl.h"
 #include "util.h"
 #include "wav.h"
 
@@ -270,6 +276,65 @@ static int cmd_dump_midi(const char *path)
     return 0;
 }
 
+static void put_le(unsigned char *p, uint32_t v, int n)
+{
+    for (int i = 0; i < n; i++)
+        p[i] = (unsigned char)(v >> (8 * i));
+}
+
+/* render-midi: the whole song plus a 2 s tail through the OPL3 synth,
+   16-bit stereo WAV at the chip's rate. */
+static int cmd_render_midi(const char *path, const char *out)
+{
+    MidiSong song;
+    char err[256];
+    if (!midi_load_file(path, &song, err, sizeof(err))) {
+        fprintf(stderr, "%s: %s\n", path, err);
+        return 1;
+    }
+    FmSynth *fm = fmsynth_create(NULL, 0);
+    if (!fm) {
+        midi_free(&song);
+        return 1;
+    }
+    uint64_t frames = (song.length_us + 2000000) * OPL_RATE / 1000000;
+    fmsynth_play(fm, &song);
+    size_t bytes = (size_t)frames * 4;
+    unsigned char *wav = xmalloc(bytes + 44);
+    memcpy(wav, "RIFF", 4);
+    put_le(wav + 4, (uint32_t)(bytes + 36), 4);
+    memcpy(wav + 8, "WAVEfmt ", 8);
+    put_le(wav + 16, 16, 4);
+    put_le(wav + 20, 1, 2);
+    put_le(wav + 22, 2, 2);
+    put_le(wav + 24, OPL_RATE, 4);
+    put_le(wav + 28, OPL_RATE * 4, 4);
+    put_le(wav + 32, 4, 2);
+    put_le(wav + 34, 16, 2);
+    memcpy(wav + 36, "data", 4);
+    put_le(wav + 40, (uint32_t)bytes, 4);
+    int16_t *pcm = (int16_t *)(void *)(wav + 44);
+    for (uint64_t done = 0; done < frames;) {
+        int n = (int)(frames - done > 4096 ? 4096 : frames - done);
+        int16_t buf[4096 * 2];
+        fmsynth_render(fm, buf, n);
+        for (int i = 0; i < 2 * n; i++) {
+            uint16_t u = (uint16_t)buf[i];
+            ((unsigned char *)pcm)[2 * (2 * done + i)] = (unsigned char)(u & 0xFF);
+            ((unsigned char *)pcm)[2 * (2 * done + i) + 1] = (unsigned char)(u >> 8);
+        }
+        done += (uint64_t)n;
+    }
+    fmsynth_destroy(fm);
+    int rc = write_file(out, wav, bytes + 44) == 0 ? 0 : 1;
+    free(wav);
+    if (rc)
+        fprintf(stderr, "%s: cannot write\n", out);
+    else
+        printf("wrote %s (%.1f s)\n", out, (double)frames / OPL_RATE);
+    return rc;
+}
+
 /* ---------- self-test ---------- */
 
 typedef struct {
@@ -513,7 +578,8 @@ static void usage(void)
           "       abc-tool dump-wav FILE.FRM|FILE.WAV\n"
           "       abc-tool dump-cursor ABC.EXE NAME\n"
           "       abc-tool dump-midi FILE.MID\n"
-          "       abc-tool self-test DATA_DIR\n",
+          "       abc-tool render-midi FILE.MID OUT.WAV\n"
+          "       abc-tool self-test DATA (folder or CD image)\n",
           stderr);
 }
 
@@ -529,6 +595,8 @@ int main(int argc, char **argv)
         return cmd_dump_cursor(argv[2], argv[3]);
     if (argc == 3 && strcmp(argv[1], "dump-midi") == 0)
         return cmd_dump_midi(argv[2]);
+    if (argc == 4 && strcmp(argv[1], "render-midi") == 0)
+        return cmd_render_midi(argv[2], argv[3]);
     if (argc == 3 && strcmp(argv[1], "self-test") == 0)
         return cmd_self_test(argv[2]);
     usage();

@@ -17,8 +17,8 @@ endif()
 
 add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wno-unused-parameter)
 
-# abc_core: the disc format readers, headless (no SDL).  Shared by the
-# player and abc-tool.
+# abc_core: the disc format readers and the FM music synth, headless (no
+# SDL).  Shared by the player and abc-tool.
 set(ABC_CORE_SOURCES
   src/util.c
   src/discimage.c
@@ -27,9 +27,20 @@ set(ABC_CORE_SOURCES
   src/bmp.c
   src/wav.c
   src/midi.c
+  src/fmsynth.c
+  src/opl.cpp
+  third_party/ymfm/ymfm_opl.cpp
+  third_party/ymfm/ymfm_adpcm.cpp
+  third_party/ymfm/ymfm_pcm.cpp
 )
+# Third-party code is kept unmodified; do not warn about it.
+set_source_files_properties(
+  third_party/ymfm/ymfm_opl.cpp
+  third_party/ymfm/ymfm_adpcm.cpp
+  third_party/ymfm/ymfm_pcm.cpp
+  PROPERTIES COMPILE_OPTIONS "-w")
 add_library(abc_core STATIC ${ABC_CORE_SOURCES})
-target_include_directories(abc_core PUBLIC src)
+target_include_directories(abc_core PUBLIC src PRIVATE third_party/ymfm)
 if(NOT WIN32)
   target_link_libraries(abc_core PUBLIC m)
 endif()
@@ -44,19 +55,8 @@ set(ABC_SOURCES
   src/font.c
   src/video.c
   src/recipes.c
-  src/fmsynth.c
-  src/opl.cpp
   src/platform/platform.c
-  third_party/ymfm/ymfm_opl.cpp
-  third_party/ymfm/ymfm_adpcm.cpp
-  third_party/ymfm/ymfm_pcm.cpp
 )
-# Third-party code is kept unmodified; do not warn about it.
-set_source_files_properties(
-  third_party/ymfm/ymfm_opl.cpp
-  third_party/ymfm/ymfm_adpcm.cpp
-  third_party/ymfm/ymfm_pcm.cpp
-  PROPERTIES COMPILE_OPTIONS "-w")
 
 if(ANDROID)
   find_package(SDL3 REQUIRED CONFIG)
@@ -65,7 +65,7 @@ if(ANDROID)
 
   add_library(main SHARED ${ABC_SOURCES})
   target_compile_definitions(main PRIVATE ABC_ANDROID=1 __ANDROID__=1)
-  target_include_directories(main PRIVATE src third_party/ymfm)
+  target_include_directories(main PRIVATE src)
   target_link_libraries(main PRIVATE
     abc_core
     SDL3::SDL3
@@ -100,7 +100,7 @@ else()
   pkg_check_modules(FFMPEG IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
 
   add_executable(abc-sdl ${ABC_SOURCES})
-  target_include_directories(abc-sdl PRIVATE src third_party/ymfm)
+  target_include_directories(abc-sdl PRIVATE src)
   target_link_libraries(abc-sdl PRIVATE
     abc_core
     PkgConfig::SDL3
@@ -122,4 +122,6 @@ endif()
 if(NOT ANDROID)
   add_executable(abc-tool src/tool/abc_tool.c)
   target_link_libraries(abc-tool PRIVATE abc_core)
+  # abc_core contains C++ (the OPL3 emulator): link with the C++ driver.
+  set_target_properties(abc-tool PROPERTIES LINKER_LANGUAGE CXX)
 endif()

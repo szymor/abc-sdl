@@ -1,10 +1,6 @@
 #define _GNU_SOURCE
 #include "audio.h"
-#include "dfm.h"
-#include "fmsynth.h"
 #include "font.h"
-#include "midi.h"
-#include "opl.h"
 #include "platform/platform.h"
 #include "scene.h"
 #include "settings.h"
@@ -13,7 +9,6 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
-#include <dirent.h>
 #include <math.h>
 #include <errno.h>
 #include <stdio.h>
@@ -39,12 +34,9 @@ typedef struct {
     int scale;
     bool fullscreen;
     bool mute;
-    bool validate;
     int shot_id;
     const char *shot_out;
     const char *script;
-    const char *midi_dump;
-    const char *midi_render;
     bool choose_data;
     bool view;
     const char *view_name;
@@ -246,11 +238,6 @@ static const char *pick_addon_root(const char *requested)
     const char *platform_root = platform_addon_root_default();
     if (platform_root && *platform_root && dir_exists(platform_root))
         return platform_root;
-    const char *env = getenv("ABC_ADDON");
-    if (env && *env) {
-        snprintf(buf, sizeof(buf), "%s", env);
-        return buf;
-    }
     if (dir_exists("addon"))
         return "addon";
     const char *base = SDL_GetBasePath();
@@ -274,24 +261,43 @@ static void usage(void)
 {
     puts("Moje Pierwsze ABC - SDL3 re-implementation\n"
          "usage: abc-sdl [options]\n"
+         "\n"
+         "Playing:\n"
          "  --data PATH       the disc: a CD image (.iso, .mdf, .bin) or a folder with\n"
-         "                    its files (ABC.EXE, FRM/ ...); otherwise the remembered\n"
-         "                    choice, or a dialog on first run\n"
-         "  --choose-data     show the dialog again and remember the new choice\n"
-         "  --view [NAME]     viewer: bitmaps of scene NAME (\"3046\", \"3046/rzecz\")\n"
-         "                    or a clip (\"AVI/9_2.AVI\"); with --out, one PNG and exit\n"
-         "  --addon DIR       fallback asset root (default: ./addon or ../addon)\n"
-         "  --start ID        scene to open (default 100 = splash)\n"
-         "  --scale N         integer window scale (default 2)\n"
-         "  --fullscreen      start fullscreen\n"
-         "  --mute            disable all audio\n"
-         "  --validate        parse and validate every scene, then exit\n"
-         "  --shot ID         render scene ID to PNG and exit\n"
-         "  --out FILE        output file for --shot\n"
-         "  --script FILE     replay a click script (move/click/down/up/wait/shot)\n"
-         "  --midi-dump FILE  print the merged event list of a MIDI file, then exit\n"
-         "  --midi-render FILE  render a MIDI file with the FM synth to --out (WAV)\n"
-         "  --help            this text\n");
+         "                    its files (ABC.EXE, FRM/ ...); without it the remembered\n"
+         "                    choice ($ABC_DATA overrides), or a file picker on first run\n"
+         "  --choose-data     open the file picker again and remember the new choice\n"
+         "  --fullscreen      start fullscreen (F11 or Alt+Enter toggles)\n"
+         "  --scale N         initial window size, N x 640x480 (default 2)\n"
+         "  --mute            no sound\n"
+         "\n"
+         "Development:\n"
+         "  --start ID        scene to open (default 100 = splash; 1001 = train)\n"
+         "  --addon DIR       project-made extra assets (default: ./addon or ../addon)\n"
+         "  --view [NAME]     viewer: bitmaps of a scene (\"3046\", \"3046/rzecz\") or a\n"
+         "                    clip (\"AVI/9_2.AVI\")\n"
+         "  --shot ID         render scene ID as the game draws it to a PNG and exit\n"
+         "  --out FILE        output PNG for --shot, or for --view (one view, then exit)\n"
+         "  --script FILE     run a script, one command per line: scene ID, render,\n"
+         "                    move X Y, click X Y, down X Y, up X Y, wait MS,\n"
+         "                    shot FILE, dump, player X Y\n"
+         "  --help            this text\n"
+         "\n"
+         "Format checks and dumps (scenes, bitmaps, MIDI) are in abc-tool.\n"
+         "ABC_DEBUG=1 logs the engine's decisions.");
+}
+
+/* Whole-string integer in [lo, hi]; false (with a message) otherwise. */
+static bool parse_int(const char *opt, const char *text, int lo, int hi, int *out)
+{
+    char *end = NULL;
+    long v = strtol(text, &end, 10);
+    if (!*text || *end || v < lo || v > hi) {
+        log_error("%s: expected a number from %d to %d, got \"%s\"", opt, lo, hi, text);
+        return false;
+    }
+    *out = (int)v;
+    return true;
 }
 
 static bool parse_args(int argc, char **argv, Options *o)
@@ -302,176 +308,49 @@ static bool parse_args(int argc, char **argv, Options *o)
     o->shot_id = -1;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
-        if (strcmp(a, "--data") == 0 && i + 1 < argc) {
+        bool has_value = i + 1 < argc;
+        if (strcmp(a, "--data") == 0 && has_value) {
             o->data_root = argv[++i];
-        } else if (strcmp(a, "--addon") == 0 && i + 1 < argc) {
+        } else if (strcmp(a, "--addon") == 0 && has_value) {
             o->addon_root = argv[++i];
-        } else if (strcmp(a, "--start") == 0 && i + 1 < argc) {
-            o->start_id = atoi(argv[++i]);
-        } else if (strcmp(a, "--scale") == 0 && i + 1 < argc) {
-            o->scale = atoi(argv[++i]);
-            if (o->scale < 1)
-                o->scale = 1;
+        } else if (strcmp(a, "--start") == 0 && has_value) {
+            if (!parse_int(a, argv[++i], 1, 99999, &o->start_id))
+                return false;
+        } else if (strcmp(a, "--scale") == 0 && has_value) {
+            if (!parse_int(a, argv[++i], 1, 8, &o->scale))
+                return false;
         } else if (strcmp(a, "--fullscreen") == 0) {
             o->fullscreen = true;
         } else if (strcmp(a, "--mute") == 0) {
             o->mute = true;
-        } else if (strcmp(a, "--validate") == 0) {
-            o->validate = true;
-        } else if (strcmp(a, "--shot") == 0 && i + 1 < argc) {
-            o->shot_id = atoi(argv[++i]);
-        } else if (strcmp(a, "--out") == 0 && i + 1 < argc) {
+        } else if (strcmp(a, "--shot") == 0 && has_value) {
+            if (!parse_int(a, argv[++i], 1, 99999, &o->shot_id))
+                return false;
+        } else if (strcmp(a, "--out") == 0 && has_value) {
             o->shot_out = argv[++i];
-        } else if (strcmp(a, "--script") == 0 && i + 1 < argc) {
+        } else if (strcmp(a, "--script") == 0 && has_value) {
             o->script = argv[++i];
         } else if (strcmp(a, "--view") == 0) {
             o->view = true;
-            if (i + 1 < argc && argv[i + 1][0] != '-')
+            if (has_value && argv[i + 1][0] != '-')
                 o->view_name = argv[++i];
         } else if (strcmp(a, "--choose-data") == 0) {
             o->choose_data = true;
-        } else if (strcmp(a, "--midi-dump") == 0 && i + 1 < argc) {
-            o->midi_dump = argv[++i];
-        } else if (strcmp(a, "--midi-render") == 0 && i + 1 < argc) {
-            o->midi_render = argv[++i];
         } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
             usage();
             exit(0);
         } else {
-            log_error("unknown argument: %s", a);
+            log_error(has_value || a[0] != '-' ? "unknown argument: %s"
+                                                : "unknown argument or missing value: %s", a);
             usage();
             return false;
         }
     }
+    if (o->shot_out && o->shot_id < 0 && !o->view) {
+        log_error("--out needs --shot or --view");
+        return false;
+    }
     return true;
-}
-
-/* --midi-dump: one line per channel event, "<tick> <time_us> <status> <d1> <d2>"
-   in hex for the bytes, for comparison with tools/midi_dump.py. */
-static int midi_dump(const char *path)
-{
-    MidiSong song;
-    char err[256];
-    if (!midi_load_file(path, &song, err, sizeof(err))) {
-        log_error("%s: %s", path, err);
-        return 1;
-    }
-    printf("# format %d tracks %d division %d length_us %llu events %d\n", song.format,
-           song.tracks, song.division, (unsigned long long)song.length_us, song.count);
-    for (int i = 0; i < song.count; i++) {
-        const MidiEvent *e = &song.events[i];
-        printf("%u %llu %02X %02X %02X\n", e->tick, (unsigned long long)e->time_us,
-               e->status, e->data1, e->data2);
-    }
-    midi_free(&song);
-    return 0;
-}
-
-static void put_le(unsigned char *p, uint32_t v, int n)
-{
-    for (int i = 0; i < n; i++)
-        p[i] = (unsigned char)(v >> (8 * i));
-}
-
-/* --midi-render: the whole song plus a 2 s tail, 16-bit stereo WAV at the
-   OPL rate. */
-static int midi_render(const char *path, const char *out)
-{
-    if (!out) {
-        log_error("--midi-render needs --out FILE.wav");
-        return 1;
-    }
-    MidiSong song;
-    char err[256];
-    if (!midi_load_file(path, &song, err, sizeof(err))) {
-        log_error("%s: %s", path, err);
-        return 1;
-    }
-    FmSynth *fm = fmsynth_create(NULL, 0);
-    if (!fm) {
-        midi_free(&song);
-        return 1;
-    }
-    uint64_t frames = (song.length_us + 2000000) * OPL_RATE / 1000000;
-    fmsynth_play(fm, &song);
-    size_t bytes = (size_t)frames * 4;
-    unsigned char *wav = xmalloc(bytes + 44);
-    memcpy(wav, "RIFF", 4);
-    put_le(wav + 4, (uint32_t)(bytes + 36), 4);
-    memcpy(wav + 8, "WAVEfmt ", 8);
-    put_le(wav + 16, 16, 4);
-    put_le(wav + 20, 1, 2);
-    put_le(wav + 22, 2, 2);
-    put_le(wav + 24, OPL_RATE, 4);
-    put_le(wav + 28, OPL_RATE * 4, 4);
-    put_le(wav + 32, 4, 2);
-    put_le(wav + 34, 16, 2);
-    memcpy(wav + 36, "data", 4);
-    put_le(wav + 40, (uint32_t)bytes, 4);
-    int16_t *pcm = (int16_t *)(void *)(wav + 44);
-    for (uint64_t done = 0; done < frames;) {
-        int n = (int)(frames - done > 4096 ? 4096 : frames - done);
-        int16_t buf[4096 * 2];
-        fmsynth_render(fm, buf, n);
-        for (int i = 0; i < 2 * n; i++) {
-            uint16_t u = (uint16_t)buf[i];
-            ((unsigned char *)pcm)[2 * (2 * done + i)] = (unsigned char)(u & 0xFF);
-            ((unsigned char *)pcm)[2 * (2 * done + i) + 1] = (unsigned char)(u >> 8);
-        }
-        done += (uint64_t)n;
-    }
-    fmsynth_destroy(fm);
-    int rc = write_file(out, wav, bytes + 44) == 0 ? 0 : 1;
-    free(wav);
-    log_info("wrote %s (%.1f s)", out, (double)frames / OPL_RATE);
-    return rc;
-}
-
-static int validate(const char *data_root)
-{
-    char *dirpath = resolve_asset(data_root, "FRM");
-    int count = 0;
-    char **names = dir_list(dirpath, &count);
-    if (!path_is_dir(dirpath)) {
-        log_error("cannot open %s", dirpath);
-        dir_list_free(names, count);
-        free(dirpath);
-        return 1;
-    }
-    int files = 0, records = 0, errors = 0;
-    for (int k = 0; k < count; k++) {
-        const char *fname = names[k];
-        if (!str_iends(fname, ".FRM"))
-            continue;
-        char *path = path_join(dirpath, fname);
-        size_t len = 0;
-        unsigned char *buf = read_file(path, &len);
-        if (!buf) {
-            log_error("cannot read %s", path);
-            errors++;
-            free(path);
-            continue;
-        }
-        int n = 0;
-        DfmComponent **recs = dfm_parse(buf, len, &n);
-        if (n == 0) {
-            log_error("%s: no records", fname);
-            errors++;
-        }
-        files++;
-        records += n;
-        dfm_free(recs, n);
-        free(buf);
-        free(path);
-    }
-    dir_list_free(names, count);
-    free(dirpath);
-    printf("scenes: %d\nstreams: %d\nparse errors: %d\n", files, records, errors);
-    if (files != 294)
-        log_warn("expected 294 scenes, found %d", files);
-    if (records != 6330)
-        log_warn("expected 6330 component streams, found %d", records);
-    return errors ? 1 : 0;
 }
 
 static SDL_Rect fit_rect(SDL_Window *window)
@@ -781,18 +660,6 @@ int main(int argc, char **argv)
     char *data_root = pick_data_root(opt.data_root);
     if (opt.data_root && !data_root)
         return 1;
-    if (opt.validate) {
-        if (!data_root) {
-            log_error("no game data found: pass --data FOLDER_OR_IMAGE");
-            return 1;
-        }
-        return validate(data_root);
-    }
-    if (opt.midi_dump)
-        return midi_dump(opt.midi_dump);
-    if (opt.midi_render)
-        return midi_render(opt.midi_render, opt.shot_out);
-
     if (platform_is_android()) {
         /* Touch arrives through SDL_EVENT_FINGER_*; disable synthetic mouse
            events so a tap is not handled twice. */

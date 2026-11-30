@@ -86,27 +86,37 @@ original's `ABC.INI` (`Glowny=`), `./abc` and `docs/abc-re/abc`.
 
 Assets missing from the disc tree are looked up in an addon directory. The
 default is `./addon` in the repository root (also found as `../addon` when
-running from `build/`); `$ABC_ADDON` or `--addon DIR` overrides it. The disc
+running from `build/`); `--addon DIR` overrides it. The disc
 tree always wins when it contains the file. The addon may hold only
 project-made files, each with author and licence; today that is one CC BY photo
 for IGLO (see [`addon/README.md`](addon/README.md)).
 
-Default start scene is `100` (splash). Useful options:
+Default start scene is `100` (splash). Options (`abc-sdl --help`):
 
 ```
---addon DIR       fallback asset root (default: ./addon, then ../addon)
+Playing:
+--data PATH       the disc image or folder (see above)
+--choose-data     open the file picker again and remember the new choice
+--fullscreen      start fullscreen (F11 or Alt+Enter toggles)
+--scale N         initial window size, N x 640x480 (default 2)
+--mute            no sound
+
+Development:
 --start ID        open a specific scene (e.g. 1001 train, 3016 CYMBALKI)
---scale N         integer window scale (default 2)
---fullscreen      start fullscreen
---mute            disable audio
---validate        parse all scenes and print statistics
---shot ID         render one scene to a PNG and exit
+--addon DIR       project-made extra assets (default: ./addon, then ../addon)
 --view [NAME]     viewer: browse every bitmap of a scene ("3046"), jump to a
                   component ("3046/rzecz") or play a clip ("AVI/9_2.AVI");
                   arrows step bitmaps and scenes, Space animates frames
---out FILE        output for --shot
---script FILE     replay a click script (see Testing)
+--shot ID         render one scene as the game draws it to a PNG and exit
+--out FILE        output PNG for --shot, or for --view (one view, then exit)
+--script FILE     run a script: scene, render, move, click, down, up, wait,
+                  shot, dump, player (see Testing)
 ```
+
+Numbers are checked (`--start abc` is an error, not scene 0). Format checks
+and dumps live in `abc-tool` (`self-test`, `dump-scene`, `dump-bmp`,
+`dump-wav`, `dump-cursor`, `dump-midi`, `render-midi`); `ABC_DEBUG=1` makes
+the game log its decisions.
 
 ### Android
 
@@ -165,9 +175,9 @@ Each track is played once and then followed by a randomly chosen track from
 the same playlist, so the music loops without repeating a fixed order (the
 original `TRandomMediaPlayer` rule is still to be traced, REPAIR_PLAN R3).
 
-`abc-sdl --midi-render FILE.MID --out FILE.wav` renders a song offline;
-`--midi-dump FILE.MID` prints its merged event list, which
-`tools/midi_dump.py --compare build/abc-sdl DATA/MIDI` checks against the
+`abc-tool render-midi FILE.MID OUT.wav` renders a song offline;
+`abc-tool dump-midi FILE.MID` prints its merged event list, which
+`tools/midi_dump.py --compare build/abc-tool DATA/MIDI` checks against the
 independent `mido` library.
 
 ---
@@ -444,13 +454,12 @@ and checks that it gives the same scenes, music and clips as the folder.
 
 Individual tools:
 
-Data validation (no window needed):
+Data validation (no window needed; the folder or the CD image):
 
 ```bash
-./build/abc-sdl --data docs/abc-re/abc --validate
-# scenes: 294
-# streams: 6330
-# parse errors: 0
+./build/abc-tool self-test docs/abc-re/abc
+# scenes 294, records 6330, bitmaps 3976, embedded WAVs 2261, loose WAVs 854, MIDI 16, cursors 3
+# self-test: ok (0 failures)
 ```
 
 Render a scene:
