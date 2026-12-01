@@ -206,6 +206,25 @@ behaviour claim. Fix code that disagrees, replacing heuristics in `scene.c:200-3
 rule.
 *Check:* each rule has code evidence and a matching Wine observation.
 
+*Status 2026-12-01: part 1 done.* Ghidra runs headless on a scratch project (the GUI's own project
+is left alone); published-property RTTI gives every custom field's offset, the VMT and dynamic
+method tables give the handlers, and import thunks are named from the NE import table. Traced and
+fixed, each checked against Wine by `tools/regress.py`:
+- `TPrzesunBMP` (train): wagon hot spots from `_Obl*` (1010:0b00), edge-scroll speed
+  `Round(d/_MarginesX*_MaxXSpeed)` kept until the next move over the strip, timer tick
+  (1010:0e82); the click opens the wagon of the last mouse move.
+- Hover: changed only on `WM_MOUSEMOVE` (`THotSpot.MouseMove` 1018:1bc6, MouseIn 1018:1d31,
+  MouseOut 1018:1da1 sent by `TImageHotSpot` 1018:248b/2432); the port no longer polls it.
+- Drawing (`THotSpot.Paint` 1018:138b, `SetFrame` 1018:103c): frame numbers -2/0/-1/-3/-4/n,
+  masks only with `_BMPMapGraph[Const]` as (background AND mask) OR frame (1018:0ee7); all colour
+  keys removed (magenta keying never fired on the disc; black and corner keys were guesses).
+- `TAnimujBMP` (1000:3a71/3a9d/3a43): frame list stepping, last frame on stop.
+- Puzzle (`TfPuzzle.pClick` 1008:1509): piece and slot turn special; nothing is moved.
+- Win16 timers run at the 55 ms tick (`clock_win16_period`).
+Remaining: `TSprawdzanie` counting, Zgadywanka 1–4 and Skladanka scoring (with the auto-return
+question), `TMapowanie`, `TLabirynt` collision, `TWysunBMP` timing, `TRandomMediaPlayer`, cursor
+selection, `Random` seeding.
+
 ### R4 — Video on the audio clock
 Derive the current frame from audio actually played (`submitted − queued − latency`), continue on
 wall time after audio drains, pause freezes the clock; never skip frames in picture state. Use

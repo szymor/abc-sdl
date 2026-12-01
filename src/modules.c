@@ -565,7 +565,6 @@ void modules_setup(Scene *s, const char *data_root)
             }
             s->target_count = n;
         }
-        scene_apply_puzzle_alpha(s);
     }
 
     if (s->module == 12) {
@@ -742,13 +741,15 @@ static bool puzzle_place(Scene *s, int piece_idx, Comp *slot)
     int slot_idx = comp_num(slot, 'p');
     if (slot_idx != piece_idx)
         return false;
-    /* The placed frame has a transparent border; align the visible picture
-       content with the slot, not the frame's outer corner. */
-    piece->left = slot->left - piece->content_off_x;
-    piece->top = slot->top - piece->content_off_y;
-    piece->slot_w = slot->width;
-    piece->slot_h = slot->height;
-    piece->state = ST_ABNORMAL;
+    /* TfPuzzle.pClick (ABC.EXE 1008:1509): a correct slot sets the piece's
+       _Special (virtual +0x58 -> 1018:0ed4) and its own, then turns
+       abnormal.  Both special frames are -2 (draw nothing), so the tray
+       shows its background and the slot the puzzle picture of the scene's
+       background; no bitmap is moved. */
+    piece->left = piece->home_left;
+    piece->top = piece->home_top;
+    piece->state = ST_SPECIAL;
+    slot->state = ST_SPECIAL;
     piece->placed = true;
     piece->hover_lock = true;
     s->found_count++;
@@ -931,8 +932,10 @@ static bool szczegoly_click(Scene *s, int x, int y, Comp *hit)
             int n = xi > 0 ? xi : yi;
             Comp *a = find_num(s, 'x', n);
             Comp *b = find_num(s, 'y', n);
-            if (a) { a->found = true; a->hover_lock = true; }
-            if (b) { b->found = true; b->hover_lock = true; }
+            /* Found differences turn abnormal: their frame -4 draws the
+               4-px ellipse in the component's Color (THotSpot.Paint). */
+            if (a) { a->found = true; a->hover_lock = true; a->state = ST_ABNORMAL; }
+            if (b) { b->found = true; b->hover_lock = true; b->state = ST_ABNORMAL; }
             s->found_count++;
             if (s->found_count >= s->target_count)
                 scene_complete(s, 1800);
@@ -1402,23 +1405,99 @@ static Comp *train_comp(Scene *s)
 
 static bool train_click(Scene *s, int x, int y, Comp *hit);
 
+static int train_max_scroll(const Comp *train)
+{
+    int m = train->tex_w - train->width;
+    return m < 0 ? 0 : m;
+}
+
+/* The wagon under a strip-relative point (ABC.EXE 1010:0b00): with
+   along = X - position - _OblOdPoczatku and pitch = _OblGrubosc +
+   _OblOdleglosc, wagon k = along div pitch is hit when along >= 0,
+   along mod pitch <= _OblGrubosc, k < _OblIlosc,
+   _OblOdBrzegu <= Y <= _OblOdBrzegu + _OblDlugosc (both ends inclusive)
+   and k < _OblModalResult.Count; the result is StrToInt of that line.
+   Only the horizontal (LewoPrawo) case is used by the disc. */
+static int train_target_at(Scene *s, const Comp *train, int x, int y)
+{
+    int xc = x - s->origin_x - train->left, yc = y - s->origin_y - train->top;
+    int along = xc + s->scroll - train->obl_start;
+    int pitch = train->obl_thick + train->obl_gap;
+    if (along < 0 || pitch <= 0)
+        return 0;
+    int k = along / pitch;
+    if (along % pitch > train->obl_thick || k >= train->obl_count || k >= train->obl_ntargets)
+        return 0;
+    if (yc < train->obl_edge || yc > train->obl_edge + train->obl_len)
+        return 0;
+    return train->obl_targets[k];
+}
+
+static bool train_contains(Scene *s, const Comp *train, int x, int y)
+{
+    return x >= s->origin_x + train->left && x < s->origin_x + train->left + train->width &&
+           y >= s->origin_y + train->top && y < s->origin_y + train->top + train->height;
+}
+
+/* TPrzesunBMP.MouseMove (ABC.EXE 1010:0b00).  Runs only on a mouse move
+   over the strip: it remembers the wagon under the pointer (the click opens
+   that one) and sets the scroll speed.  Inside _MarginesX of an edge the
+   speed is Round(d / _MarginesX * _MaxXSpeed), at least 1, where d is how
+   far the pointer is into the margin; between the margins it is 0.  The
+   speed is kept until the next move over the strip, so a pointer that
+   leaves the strip in a margin lets the train run on to its end. */
+static void train_pointer_moved(Scene *s)
+{
+    Comp *train = train_comp(s);
+    if (!train || !train_contains(s, train, s->mouse_x, s->mouse_y))
+        return;
+    train->train_target = train_target_at(s, train, s->mouse_x, s->mouse_y);
+    int xc = s->mouse_x - s->origin_x - train->left;
+    int m = train->margin_x;
+    if (m <= 0 || (xc > m && train->width - m > xc)) {
+        train->train_speed = 0;
+        return;
+    }
+    int dir, d;
+    if (xc > m) {
+        dir = -1;                       /* towards the end of the strip */
+        d = xc - train->width + m;
+    } else {
+        dir = 1;
+        d = m - xc;
+    }
+    int speed = (int)nearbyint((double)d / m * train->max_x_speed);   /* FRNDINT */
+    if (speed == 0)
+        speed = 1;
+    train->train_speed = dir * speed;
+}
+
+/* The strip's timer (ABC.EXE 1010:0e82): position += speed, clamped to
+   [Width - bitmap width, 0], stopping at either end.  The port's scroll is
+   the negated position.  Interval 1 ms runs at the 55 ms Win16 tick. */
 static void train_update(Scene *s, float dt)
 {
+    (void)dt;
     Comp *train = train_comp(s);
     if (!train)
         return;
-    int max_scroll = train->tex_w - train->width;
-    if (max_scroll < 0)
-        max_scroll = 0;
-    bool in_strip = s->mouse_y >= s->origin_y + train->top &&
-                    s->mouse_y < s->origin_y + train->top + train->height;
-    float speed = 320.0f;
-    if (in_strip && s->mouse_x < 200)
-        s->scroll -= (int)(speed * dt);
-    else if (in_strip && s->mouse_x > ABC_W - 200)
-        s->scroll += (int)(speed * dt);
-    if (s->scroll < 0) s->scroll = 0;
-    if (s->scroll > max_scroll) s->scroll = max_scroll;
+    int period = clock_win16_period(train->timer_interval);
+    if (!train->train_next_tick)
+        train->train_next_tick = s->now + (uint64_t)period;
+    while (s->now >= train->train_next_tick) {
+        train->train_next_tick += (uint64_t)period;
+        if (!train->train_speed)
+            continue;
+        s->scroll -= train->train_speed;
+        int max_scroll = train_max_scroll(train);
+        if (s->scroll <= 0) {
+            s->scroll = 0;
+            train->train_speed = 0;
+        } else if (s->scroll >= max_scroll) {
+            s->scroll = max_scroll;
+            train->train_speed = 0;
+        }
+    }
     g_train_scroll = s->scroll;
 }
 
@@ -1446,40 +1525,36 @@ void modules_train_scroll_to(Scene *s, int scroll)
     Comp *train = s && s->module == 1 ? train_comp(s) : NULL;
     if (!train)
         return;
-    int max_scroll = train->tex_w - train->width;
-    if (max_scroll < 0)
-        max_scroll = 0;
+    int max_scroll = train_max_scroll(train);
     s->scroll = scroll < 0 ? 0 : scroll > max_scroll ? max_scroll : scroll;
+    train->train_speed = 0;
     g_train_scroll = s->scroll;
+}
+
+void modules_train_aim(Scene *s, int x, int y)
+{
+    Comp *train = s && s->module == 1 ? train_comp(s) : NULL;
+    if (train)
+        train->train_target = train_target_at(s, train, x, y);
+}
+
+void modules_pointer_moved(Scene *s)
+{
+    if (s->module == 1)
+        train_pointer_moved(s);
 }
 
 static bool train_click(Scene *s, int x, int y, Comp *hit)
 {
     Comp *train = train_comp(s);
-    if (train && y >= s->origin_y + train->top &&
-        y < s->origin_y + train->top + train->height) {
-        for (int i = 0; i < train->box_count; i++) {
-            int bx = s->origin_x + train->left + train->boxes[i].x - s->scroll;
-            int bw = train->boxes[i].w;
-            if (x >= bx && x < bx + bw) {
-                if (getenv("ABC_DEBUG"))
-                    fprintf(stderr, "train box %d target %d (scroll %d)\n",
-                            i, train->box_targets[i], s->scroll);
-                click_visual(s, train);
-                scene_request(s, train->box_targets[i]);
-                return true;
-            }
-        }
-        if (getenv("ABC_DEBUG")) {
-            int near = -1, nd = 99999;
-            for (int i = 0; i < train->box_count; i++) {
-                int bx = s->origin_x + train->left + train->boxes[i].x - s->scroll;
-                int d = abs(x - (bx + train->boxes[i].w / 2));
-                if (d < nd) { nd = d; near = i; }
-            }
-            fprintf(stderr, "train miss x=%d scroll=%d boxes=%d nearest=%d at %d\n",
-                    x, s->scroll, train->box_count, near,
-                    near >= 0 ? s->origin_x + train->left + train->boxes[near].x - s->scroll : -1);
+    /* The click exits with the _ModalResult the last mouse move stored. */
+    if (train && train_contains(s, train, x, y)) {
+        if (getenv("ABC_DEBUG"))
+            fprintf(stderr, "train click x=%d target %d (scroll %d)\n", x, train->train_target, s->scroll);
+        if (train->train_target > 0) {
+            click_visual(s, train);
+            scene_request(s, train->train_target);
+            return true;
         }
     }
     if (hit && str_ieq(hit->name, "info")) {
@@ -1779,33 +1854,6 @@ static void outline_rect(SDL_Renderer *r, SDL_Rect rc, Uint8 cr, Uint8 cg, Uint8
     }
 }
 
-/* Szczegoly's difference markers are ellipses inscribed in the x/y hotspot
-   rectangles, not rectangles.  Draw thick 1-px concentric outlines. */
-static void outline_ellipse(SDL_Renderer *r, SDL_Rect rc, Uint8 cr, Uint8 cg, Uint8 cb, int thick)
-{
-    SDL_SetRenderDrawColor(r, cr, cg, cb, 255);
-    for (int ring = 0; ring < thick; ring++) {
-        SDL_Rect q = {rc.x + ring, rc.y + ring,
-                      rc.w - 2 * ring, rc.h - 2 * ring};
-        if (q.w <= 1 || q.h <= 1)
-            break;
-        float cx = q.x + (q.w - 1) * 0.5f;
-        float cy = q.y + (q.h - 1) * 0.5f;
-        float rx = (q.w - 1) * 0.5f;
-        float ry = (q.h - 1) * 0.5f;
-        int steps = (q.w + q.h) * 2;
-        if (steps < 64)
-            steps = 64;
-        SDL_FPoint prev = {cx + rx, cy};
-        for (int i = 1; i <= steps; i++) {
-            float a = (float)i * 6.28318530718f / (float)steps;
-            SDL_FPoint p = {cx + rx * cosf(a), cy + ry * sinf(a)};
-            SDL_RenderLine(r, prev.x, prev.y, p.x, p.y);
-            prev = p;
-        }
-    }
-}
-
 void modules_render_overlay(Scene *s)
 {
     SDL_Renderer *r = s->renderer;
@@ -1819,27 +1867,6 @@ void modules_render_overlay(Scene *s)
             if (p) {
                 SDL_Rect rc = clamped_rect(s, p);
                 outline_rect(r, rc, 255, 240, 60, 2);
-            }
-        }
-        break;
-    case 13:
-        for (int i = 1; i <= 10; i++) {
-            Comp *a = find_num(s, 'x', i);
-            Comp *b = find_num(s, 'y', i);
-            if (!a || !a->found)
-                continue;
-            for (int side = 0; side < 2; side++) {
-                Comp *c = side ? b : a;
-                if (!c)
-                    continue;
-                SDL_Rect rc = clamped_rect(s, c);
-                Uint8 cr = 255, cg = 0, cb = 0;
-                if (c->has_color) {
-                    cr = (c->color >> 16) & 0xFF;
-                    cg = (c->color >> 8) & 0xFF;
-                    cb = c->color & 0xFF;
-                }
-                outline_ellipse(r, rc, cr, cg, cb, 3);
             }
         }
         break;

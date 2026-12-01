@@ -483,23 +483,37 @@ else
     echo "   puzzle audio test skipped (no audio device)" >&2
 fi
 
-echo "== puzzle piece alignment"
-cat > "$TMP/puzzle_align.txt" <<'EOF'
-scene 11004
-wait 10
+echo "== puzzle placement shows the background"
+# TfPuzzle.pClick (ABC.EXE 1008:1509): piece and slot turn special (frame -2,
+# draw nothing), so both areas show the scene's background picture.
+cat > "$TMP/puzzle_place.txt" <<EOF
+scene 11002
+wait 100
+click 246 449
+wait 300
+click 83 53
+wait 300
+move 600 300
+wait 100
+shot $TMP/puzzle_place.png
 EOF
-ABC_DEBUG=1 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute \
-    --script "$TMP/puzzle_align.txt" > "$TMP/puzzle_align.log" 2>&1
-for spec in "k01 3 3" "k02 3 4" "k03 3 4" "k04 3 4" \
-            "k05 4 4" "k06 4 4" "k07 4 4" "k08 4 3"; do
-    set -- $spec
-    if ! grep -q "puzzle $1 content offset $2,$3" "$TMP/puzzle_align.log"; then
-        echo "puzzle $1 content offset is wrong" >&2
-        grep "puzzle k" "$TMP/puzzle_align.log" >&2
-        exit 1
-    fi
-done
-echo "   piece content offsets skip the anti-aliased tray border"
+SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute \
+    --script "$TMP/puzzle_place.txt" > "$TMP/puzzle_place.log" 2>&1
+FRM=$(find -L "$DATA" -maxdepth 2 -iname 11002.frm | head -n1)
+python3 - "$ROOT/docs/abc-re/tools" "$FRM" "$TMP/puzzle_place.png" <<'PY'
+import io, sys
+sys.path.insert(0, sys.argv[1])
+import dfm
+from PIL import Image, ImageChops
+rec = dfm.parse_records(open(sys.argv[2], 'rb').read())[0]
+tlo = next(c for c in dfm.walk(rec) if c['name'] == 'tlo')['props']['Picture.Data'][1]
+b = Image.open(io.BytesIO(tlo[tlo.find(b'BM'):])).convert('RGB')
+a = Image.open(sys.argv[3]).convert('RGB')
+for box in ((25, 25, 142, 82), (185, 418, 308, 480)):   # slot p01, piece k01
+    if ImageChops.difference(a.crop(box), b.crop(box)).getbbox():
+        sys.exit(f'area {box} does not show the background picture')
+PY
+echo "   a placed piece and its slot show the background picture"
 
 echo "== wrong-answer speech + buzz"
 cat > "$TMP/wrong.txt" <<'EOF'

@@ -186,158 +186,17 @@ static SDL_Surface *bmp_surface(DfmValue *v)
     return surf;
 }
 
-static SDL_Texture *texture_from_surface(SDL_Renderer *r, SDL_Surface *surf, int *w, int *h,
-                                         bool *magenta, bool key_black, bool key_corner)
+/* Bitmaps are drawn opaque: THotSpot.Paint copies a frame with SRCCOPY
+   unless _BMPMapGraph/_BMPMapGraphConst give it a mask (ABC.EXE 1018:150a;
+   masked drawing is (background AND mask) OR frame, 1018:0ee7).  There is
+   no colour key anywhere in the original's drawing. */
+static SDL_Texture *texture_from_surface(SDL_Renderer *r, SDL_Surface *surf, int *w, int *h)
 {
     SDL_Surface *rgba = SDL_ConvertSurface(surf, SDL_PIXELFORMAT_ARGB8888);
     if (!rgba)
         return NULL;
     *w = rgba->w;
     *h = rgba->h;
-    *magenta = false;
-    uint32_t *px = rgba->pixels;
-    int total = rgba->w * rgba->h;
-    int stride = rgba->pitch / 4;
-    uint32_t corner = px[(rgba->h - 1) * stride]; /* VCL transparent colour */
-    if (key_corner) {
-        /* Puzzle-piece sheets use the tray colour as the VCL transparent
-           colour.  Remove the border-connected pixels only: exact matching
-           leaves anti-aliased tray-colour fringes, while removing every
-           similar pixel would punch holes in the assembled picture. */
-        int cr = (corner >> 16) & 255, cg = (corner >> 8) & 255, cb = corner & 255;
-        unsigned char *bg = xcalloc((size_t)total, 1);
-        for (int i = 0; i < total; i++) {
-            int dr = (int)((px[i] >> 16) & 255) - cr;
-            int dg = (int)((px[i] >> 8) & 255) - cg;
-            int db = (int)(px[i] & 255) - cb;
-            if ((px[i] & 0xFF000000u) &&
-                dr * dr + dg * dg + db * db <= 64 * 64)
-                bg[i] = 1;
-        }
-        int *stack = xmalloc((size_t)total * sizeof(int));
-        int sp = 0;
-        for (int x = 0; x < rgba->w; x++) {
-            int p0 = x, p1 = (rgba->h - 1) * stride + x;
-            if (bg[p0]) { bg[p0] = 0; px[p0] = 0; stack[sp++] = p0; }
-            if (bg[p1]) { bg[p1] = 0; px[p1] = 0; stack[sp++] = p1; }
-        }
-        for (int y = 0; y < rgba->h; y++) {
-            int p0 = y * stride, p1 = y * stride + rgba->w - 1;
-            if (bg[p0]) { bg[p0] = 0; px[p0] = 0; stack[sp++] = p0; }
-            if (bg[p1]) { bg[p1] = 0; px[p1] = 0; stack[sp++] = p1; }
-        }
-        while (sp > 0) {
-            int p = stack[--sp];
-            int x = p % stride, y = p / stride;
-            int nb[4] = {x > 0 ? p - 1 : -1, x + 1 < rgba->w ? p + 1 : -1,
-                         y > 0 ? p - stride : -1,
-                         y + 1 < rgba->h ? p + stride : -1};
-            for (int k = 0; k < 4; k++) {
-                int q = nb[k];
-                if (q >= 0 && bg[q]) {
-                    bg[q] = 0;
-                    px[q] = 0;
-                    stack[sp++] = q;
-                }
-            }
-        }
-        free(stack);
-        free(bg);
-    }
-    if (key_black && (corner & 0x00FFFFFFu) == 0) {
-        /* Remove only the black backdrop connected to the sprite border.
-           Interior pure-black details (dots, outlines) stay opaque. */
-        int *stack = xmalloc((size_t)total * sizeof(int));
-        int sp = 0;
-        for (int x = 0; x < rgba->w; x++) {
-            int p0 = x, p1 = (rgba->h - 1) * stride + x;
-            if ((px[p0] & 0xFF000000u) && !(px[p0] & 0x00FFFFFFu)) { px[p0] = 0; stack[sp++] = p0; }
-            if ((px[p1] & 0xFF000000u) && !(px[p1] & 0x00FFFFFFu)) { px[p1] = 0; stack[sp++] = p1; }
-        }
-        for (int y = 0; y < rgba->h; y++) {
-            int p0 = y * stride, p1 = y * stride + rgba->w - 1;
-            if ((px[p0] & 0xFF000000u) && !(px[p0] & 0x00FFFFFFu)) { px[p0] = 0; stack[sp++] = p0; }
-            if ((px[p1] & 0xFF000000u) && !(px[p1] & 0x00FFFFFFu)) { px[p1] = 0; stack[sp++] = p1; }
-        }
-        while (sp > 0) {
-            int p = stack[--sp];
-            int x = p % stride, y = p / stride;
-            int nb[4] = {x > 0 ? p - 1 : -1, x + 1 < rgba->w ? p + 1 : -1,
-                         y > 0 ? p - stride : -1,
-                         y + 1 < rgba->h ? p + stride : -1};
-            for (int k = 0; k < 4; k++) {
-                int q = nb[k];
-                if (q < 0)
-                    continue;
-                if ((px[q] & 0xFF000000u) && !(px[q] & 0x00FFFFFFu)) {
-                    px[q] = 0;
-                    stack[sp++] = q;
-                }
-            }
-        }
-        free(stack);
-    }
-    /* Magenta is a transparency key only when it forms the backdrop touching
-       the bitmap border.  Some artwork (notably PIES' rabbit) uses magenta
-       as an opaque body colour; removing every magenta pixel punched holes
-       through it. */
-    int border_magenta = 0;
-    for (int x = 0; x < rgba->w; x++) {
-        if ((px[x] & 0x00FFFFFFu) == 0x00FF00FFu)
-            border_magenta++;
-        if ((px[(rgba->h - 1) * stride + x] & 0x00FFFFFFu) == 0x00FF00FFu)
-            border_magenta++;
-    }
-    for (int y = 0; y < rgba->h; y++) {
-        if ((px[y * stride] & 0x00FFFFFFu) == 0x00FF00FFu)
-            border_magenta++;
-        if ((px[y * stride + rgba->w - 1] & 0x00FFFFFFu) == 0x00FF00FFu)
-            border_magenta++;
-    }
-    if (border_magenta > 0) {
-        int *stack = xmalloc((size_t)total * sizeof(int));
-        int sp = 0;
-        for (int x = 0; x < rgba->w; x++) {
-            int p0 = x, p1 = (rgba->h - 1) * stride + x;
-            if ((px[p0] & 0x00FFFFFFu) == 0x00FF00FFu) {
-                px[p0] = 0;
-                stack[sp++] = p0;
-            }
-            if ((px[p1] & 0x00FFFFFFu) == 0x00FF00FFu) {
-                px[p1] = 0;
-                stack[sp++] = p1;
-            }
-        }
-        for (int y = 0; y < rgba->h; y++) {
-            int p0 = y * stride, p1 = y * stride + rgba->w - 1;
-            if ((px[p0] & 0x00FFFFFFu) == 0x00FF00FFu) {
-                px[p0] = 0;
-                stack[sp++] = p0;
-            }
-            if ((px[p1] & 0x00FFFFFFu) == 0x00FF00FFu) {
-                px[p1] = 0;
-                stack[sp++] = p1;
-            }
-        }
-        while (sp > 0) {
-            int p = stack[--sp];
-            int x = p % stride, y = p / stride;
-            int nb[4] = {x > 0 ? p - 1 : -1, x + 1 < rgba->w ? p + 1 : -1,
-                         y > 0 ? p - stride : -1,
-                         y + 1 < rgba->h ? p + stride : -1};
-            for (int k = 0; k < 4; k++) {
-                int q = nb[k];
-                if (q < 0)
-                    continue;
-                if ((px[q] & 0x00FFFFFFu) == 0x00FF00FFu) {
-                    px[q] = 0;
-                    stack[sp++] = q;
-                }
-            }
-        }
-        free(stack);
-        *magenta = true;
-    }
     SDL_Texture *tex = SDL_CreateTextureFromSurface(r, rgba);
     SDL_DestroySurface(rgba);
     if (tex)
@@ -518,162 +377,6 @@ static void apply_mask_alpha(Scene *s, Comp *c)
     c->tex = tex;
 }
 
-/* Locate the visible picture content inside the placed frame.  Puzzle-piece
-   sheets have a transparent border in their tray colour; placing the frame
-   at the slot corner would shift the content by that border (2-4 px). */
-static void compute_piece_content(Comp *c)
-{
-    DfmValue *bmp = dfm_prop(c->src, "_BMP.Data");
-    if (!bmp || bmp->type != DFM_BIN)
-        return;
-    SDL_Surface *surf = bmp_surface(bmp);
-    if (!surf)
-        return;
-    SDL_Surface *rgba = SDL_ConvertSurface(surf, SDL_PIXELFORMAT_ARGB8888);
-    SDL_DestroySurface(surf);
-    if (!rgba)
-        return;
-    uint32_t *px = rgba->pixels;
-    int stride = rgba->pitch / 4;
-    int frames = c->frame_count > 0 ? c->frame_count : 1;
-    int fw = rgba->w / frames;
-    int fi = c->abnormal > 0 ? c->abnormal - 1 : 0;
-    if (fi < 0 || fi >= frames)
-        fi = 0;
-    uint32_t corner = px[(rgba->h - 1) * stride];
-    /* The tray-colour border is not perfectly flat: a few anti-aliased
-       pixels differ from the corner colour.  Treat a row/column as border
-       when most of it is within a small colour distance of that colour, and
-       take the first row/column that is not; otherwise one fringe pixel can
-       shift the whole piece and leave a background-coloured sliver. */
-    int cr = (corner >> 16) & 255, cg = (corner >> 8) & 255, cb = corner & 255;
-    int minx = fw, miny = rgba->h;
-    for (int y = 0; y < rgba->h; y++) {
-        int near = 0;
-        for (int x = fi * fw; x < (fi + 1) * fw; x++) {
-            uint32_t p = px[y * stride + x];
-            int dr = (int)((p >> 16) & 255) - cr;
-            int dg = (int)((p >> 8) & 255) - cg;
-            int db = (int)(p & 255) - cb;
-            if (!(p & 0xFF000000u) || dr * dr + dg * dg + db * db <= 30 * 30)
-                near++;
-        }
-        if (near * 2 < fw) { miny = y; break; }
-    }
-    for (int x = 0; x < fw; x++) {
-        int near = 0;
-        for (int y = 0; y < rgba->h; y++) {
-            uint32_t p = px[y * stride + fi * fw + x];
-            int dr = (int)((p >> 16) & 255) - cr;
-            int dg = (int)((p >> 8) & 255) - cg;
-            int db = (int)(p & 255) - cb;
-            if (!(p & 0xFF000000u) || dr * dr + dg * dg + db * db <= 30 * 30)
-                near++;
-        }
-        if (near * 2 < rgba->h) { minx = x; break; }
-    }
-    int maxx = minx, maxy = miny;
-    if (minx < fw && miny < rgba->h) {
-        for (int x = fw - 1; x >= minx; x--) {
-            int near = 0;
-            for (int y = 0; y < rgba->h; y++) {
-                uint32_t p = px[y * stride + fi * fw + x];
-                int dr = (int)((p >> 16) & 255) - cr;
-                int dg = (int)((p >> 8) & 255) - cg;
-                int db = (int)(p & 255) - cb;
-                if (!(p & 0xFF000000u) || dr * dr + dg * dg + db * db <= 30 * 30)
-                    near++;
-            }
-            if (near * 2 < rgba->h) { maxx = x; break; }
-        }
-        for (int y = rgba->h - 1; y >= miny; y--) {
-            int near = 0;
-            for (int x = fi * fw; x < (fi + 1) * fw; x++) {
-                uint32_t p = px[y * stride + x];
-                int dr = (int)((p >> 16) & 255) - cr;
-                int dg = (int)((p >> 8) & 255) - cg;
-                int db = (int)(p & 255) - cb;
-                if (!(p & 0xFF000000u) || dr * dr + dg * dg + db * db <= 30 * 30)
-                    near++;
-            }
-            if (near * 2 < fw) { maxy = y; break; }
-        }
-    }
-    if (minx == fw && miny == rgba->h) {
-        c->content_off_x = 0;
-        c->content_off_y = 0;
-        c->content_w = 0;
-        c->content_h = 0;
-    } else {
-        c->content_off_x = minx;
-        c->content_off_y = miny;
-        c->content_w = maxx >= minx ? maxx - minx + 1 : 0;
-        c->content_h = maxy >= miny ? maxy - miny + 1 : 0;
-    }
-    SDL_DestroySurface(rgba);
-}
-
-void scene_apply_puzzle_alpha(Scene *s)
-{
-    if (s->module != 11)
-        return;
-    for (int i = 1; i <= 14; i++) {
-        char kn[8], pn[8];
-        snprintf(kn, sizeof(kn), "k%02d", i);
-        snprintf(pn, sizeof(pn), "p%02d", i);
-        Comp *k = scene_find(s, kn);
-        Comp *p = scene_find(s, pn);
-        if (!k || !p || !k->src || !k->tex)
-            continue;
-        DfmValue *bmp = dfm_prop(k->src, "_BMP.Data");
-        SDL_Surface *surf = bmp_surface(bmp);
-        if (!surf)
-            continue;
-        SDL_Surface *rgba = SDL_ConvertSurface(surf, SDL_PIXELFORMAT_ARGB8888);
-        SDL_DestroySurface(surf);
-        if (!rgba)
-            continue;
-        int frames = k->frame_count > 0 ? k->frame_count : 1;
-        int fw = rgba->w / frames;
-        int x0 = k->content_off_x, y0 = k->content_off_y;
-        /* Use the measured content rectangle, not the slot width: a piece can
-           have a one-column tray-colour border that would otherwise show as
-           a vertical bar. */
-        int sw = k->content_w > 0 ? k->content_w : p->width;
-        int sh = k->content_h > 0 ? k->content_h : p->height;
-        if (x0 < 0 || y0 < 0 || sw <= 0 || sh <= 0 ||
-            x0 + sw > fw || y0 + sh > rgba->h) {
-            SDL_DestroySurface(rgba);
-            continue;
-        }
-        uint32_t *px = rgba->pixels;
-        int stride = rgba->pitch / 4;
-        /* The source frame's tray-colour border is transparent, but its
-           picture content must stay fully opaque even where the picture
-           happens to use a similar colour.  Keep exactly the slot-sized
-           content rectangle opaque in both frames. */
-        for (int f = 0; f < frames; f++) {
-            for (int y = 0; y < rgba->h; y++) {
-                for (int x = 0; x < fw; x++) {
-                    int dst = y * stride + f * fw + x;
-                    if (x >= x0 && x < x0 + sw &&
-                        y >= y0 && y < y0 + sh)
-                        px[dst] |= 0xFF000000u;
-                    else
-                        px[dst] = 0;
-                }
-            }
-        }
-        SDL_Texture *tex = SDL_CreateTextureFromSurface(s->renderer, rgba);
-        SDL_DestroySurface(rgba);
-        if (!tex)
-            continue;
-        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-        SDL_DestroyTexture(k->tex);
-        k->tex = tex;
-    }
-}
-
 /* A few word scenes only reference one of the Nsk/Nsm or Nck/Ncm takes.
    Derive the sibling path by swapping the final k/m before the extension. */
 static char *alternate_voice_path(const char *path)
@@ -773,26 +476,11 @@ static void load_comp(Scene *s, Comp *c)
     SDL_Surface *surf = bmp_surface(bmp);
     if (surf) {
         int tw = 0, th = 0;
-        bool mag = false;
-        /* Animations have a legacy black backdrop; crayons instead have a
-           precise silhouette mask (the black graphite tip and dots are part
-           of the artwork, so a colour key would erase them). */
-        bool key_black = (c->cls == CC_ANIM);
-        c->key_corner = (s->module == 11 && c->cls == CC_ZAMIEN &&
-                         c->name[0] == 'k' && isdigit((unsigned char)c->name[1]));
-        c->tex = texture_from_surface(s->renderer, surf, &tw, &th, &mag,
-                                      key_black, c->key_corner);
-        if (c->tex && c->key_corner) {
-            compute_piece_content(c);
-            if (getenv("ABC_DEBUG"))
-                fprintf(stderr, "puzzle %s content offset %d,%d\n", c->name,
-                        c->content_off_x, c->content_off_y);
-        }
+        c->tex = texture_from_surface(s->renderer, surf, &tw, &th);
         SDL_DestroySurface(surf);
         if (c->tex) {
             c->tex_w = tw;
             c->tex_h = th;
-            c->key_magenta = mag;
             c->frame_w = (c->frame_count > 0) ? tw / c->frame_count : tw;
             if (c->frame_w <= 0)
                 c->frame_w = tw;
@@ -945,74 +633,29 @@ static void load_comp(Scene *s, Comp *c)
     }
 
     if (c->cls == CC_PRZESUN) {
-        /* Compute wagon boxes from the link mask: 25 content runs,
-           first is the locomotive, next 24 are letters A..Z. */
-        c->box_count = 0;
-        if (c->mask) {
-            int thresh = (c->mask_h * 28) / 100;
-            int start = -1;
-            int runs[64][2];
-            int nruns = 0;
-            for (int x = 0; x < c->mask_w && nruns < 64; x++) {
-                int count = 0;
-                for (int y = 0; y < c->mask_h; y++)
-                    count += c->mask[y * c->mask_w + x];
-                bool on = count > thresh;
-                if (on && start < 0)
-                    start = x;
-                if (!on && start >= 0) {
-                    if (x - start >= 30) {
-                        runs[nruns][0] = start;
-                        runs[nruns][1] = x - 1;
-                        nruns++;
-                    }
-                    start = -1;
-                }
-            }
-            if (start >= 0 && nruns < 64 && c->mask_w - start >= 30) {
-                runs[nruns][0] = start;
-                runs[nruns][1] = c->mask_w - 1;
-                nruns++;
-            }
-            int first = (nruns == 25) ? 1 : 0; /* skip locomotive when clean */
-            for (int i = first; i < nruns && c->box_count < 24; i++) {
-                c->boxes[c->box_count].x = runs[i][0];
-                c->boxes[c->box_count].y = 0;
-                c->boxes[c->box_count].w = runs[i][1] - runs[i][0] + 1;
-                c->boxes[c->box_count].h = c->mask_h;
-                c->box_targets[c->box_count] = 2001 + c->box_count;
-                c->box_count++;
-            }
-            if (c->box_count == 24) {
-                DfmValue *t = dfm_prop(src, "_OblModalResult.Strings");
-                if (t && t->type == DFM_LIST) {
-                    for (int i = 0; i < t->count && i < 24; i++)
-                        if (t->items[i].type == DFM_STR)
-                            c->box_targets[i] = atoi(t->items[i].s);
-                }
-            }
-        }
-        if (getenv("ABC_DEBUG")) {
-            fprintf(stderr, "train boxes=%d:", c->box_count);
-            for (int i = 0; i < c->box_count; i++)
-                fprintf(stderr, " %d[%d+%d]", i, c->boxes[i].x, c->boxes[i].w);
-            fprintf(stderr, "\n");
-        }
-        if (c->box_count < 24) {
-            /* Calibrated from the 4050x145 strip artwork: the locomotive
-               occupies 0..217, then 24 wagons at a ~157 px pitch. */
-            int x0 = 243;
-            int pitch = 157;
-            int wid = 152;
-            c->box_count = 24;
-            for (int i = 0; i < 24; i++) {
-                c->boxes[i].x = x0 + i * pitch;
-                c->boxes[i].y = 0;
-                c->boxes[i].w = wid;
-                c->boxes[i].h = c->height;
-                c->box_targets[i] = 2001 + i;
-            }
-        }
+        /* TPrzesunBMP published fields (RTTI, ABC.EXE): _OblOdPoczatku
+           +0x382, _OblOdBrzegu +0x384, _OblOdleglosc +0x386, _OblDlugosc
+           +0x388, _OblGrubosc +0x38a, _OblIlosc +0x38c, _MarginesX +0x372,
+           _MaxXSpeed +0x376, _TimerInterval +0x37b. */
+        c->obl_start = (int)dfm_int(src, "_OblOdPoczatku", 0);
+        c->obl_edge = (int)dfm_int(src, "_OblOdBrzegu", 0);
+        c->obl_gap = (int)dfm_int(src, "_OblOdleglosc", 0);
+        c->obl_len = (int)dfm_int(src, "_OblDlugosc", 0);
+        c->obl_thick = (int)dfm_int(src, "_OblGrubosc", 0);
+        c->obl_count = (int)dfm_int(src, "_OblIlosc", 0);
+        c->margin_x = (int)dfm_int(src, "_MarginesX", 0);
+        c->max_x_speed = (int)dfm_int(src, "_MaxXSpeed", 0);
+        c->timer_interval = (int)dfm_int(src, "_TimerInterval", 1);
+        c->obl_ntargets = 0;
+        DfmValue *t = dfm_prop(src, "_OblModalResult.Strings");
+        if (t && t->type == DFM_LIST)
+            for (int i = 0; i < t->count && c->obl_ntargets < 64; i++)
+                c->obl_targets[c->obl_ntargets++] =
+                    t->items[i].type == DFM_STR ? atoi(t->items[i].s) : 0;
+        if (getenv("ABC_DEBUG"))
+            fprintf(stderr, "train obl start=%d edge=%d gap=%d len=%d thick=%d count=%d targets=%d\n",
+                    c->obl_start, c->obl_edge, c->obl_gap, c->obl_len, c->obl_thick,
+                    c->obl_count, c->obl_ntargets);
     }
 }
 
@@ -1938,6 +1581,7 @@ static void hover_update(Scene *s);
 void scene_pointer_moved(Scene *s)
 {
     hover_update(s);
+    modules_pointer_moved(s);
 }
 
 static void hover_update(Scene *s)
@@ -2043,7 +1687,11 @@ static void restart_scene_music(Scene *s)
 void scene_update(Scene *s, float dt)
 {
     s->now = clock_ms();
-    hover_update(s);
+    /* Hover is not polled: the original changes it only on WM_MOUSEMOVE
+       (THotSpot.MouseMove ABC.EXE 1018:1bc6, MouseIn 1018:1d31, MouseOut
+       1018:1da1 sent by TImageHotSpot 1018:248b/1018:2432), so a scene that
+       appears under a still pointer shows no hover until the mouse moves.
+       scene_pointer_moved() runs it. */
     hover_wave_update(s);
     anim_update(s);
 
@@ -2115,6 +1763,51 @@ static bool comp_drawable(Comp *c)
     }
 }
 
+/* The scene's background picture (its TImageHotSpot) under a rectangle:
+   what THotSpot draws for frame 0 and what shows where nothing is drawn.
+   (With _BMPCanvas the original restores the screen it saved behind the
+   component at its first paint; the background picture stands in.) */
+static void draw_background_under(Scene *s, const SDL_FRect *r)
+{
+    for (int i = 0; i < s->ncomps; i++) {
+        Comp *bg = &s->comps[i];
+        if (bg->cls != CC_IMAGE || !bg->align_client || !bg->tex)
+            continue;
+        SDL_FRect src = {r->x - (float)s->origin_x, r->y - (float)s->origin_y, r->w, r->h};
+        SDL_RenderTexture(s->renderer, bg->tex, &src, r);
+        return;
+    }
+}
+
+/* Rectangle/Ellipse(2,2,W-2,H-2) with a 4-px solid pen and a clear brush. */
+static void draw_pen4_outline(Scene *s, const SDL_FRect *r, uint32_t color, bool ellipse)
+{
+    SDL_SetRenderDrawColor(s->renderer, (color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF, 255);
+    if (!ellipse) {
+        /* Pen centred on the outline of (2,2)-(W-3,H-3): pixels 0..3 inside each edge. */
+        SDL_FRect e[4] = {{r->x, r->y, r->w, 4}, {r->x, r->y + r->h - 4, r->w, 4},
+                          {r->x, r->y, 4, r->h}, {r->x + r->w - 4, r->y, 4, r->h}};
+        SDL_RenderFillRects(s->renderer, e, 4);
+        return;
+    }
+    /* Ellipse(2,2,W-2,H-2) excludes the right/bottom edge, so its centre is
+       at ((W-2)/2, (H-2)/2) in pixel coordinates; the 4-px pen straddles the
+       outline.  GDI's wide-pen rasteriser is not reproduced exactly (Wine's
+       differs from the port by ~10% of the ring's pixels; R8 masks it). */
+    float cx = (r->w - 2) / 2, cy = (r->h - 2) / 2;
+    float ax = (r->w - 1) / 2, ay = (r->h - 1) / 2, bx = ax - 4, by = ay - 4;
+    for (int y = 0; y < (int)r->h; y++) {
+        float dy = (float)y - cy;
+        for (int x = 0; x < (int)r->w; x++) {
+            float dx = (float)x - cx;
+            bool in_outer = (dx * dx) / (ax * ax) + (dy * dy) / (ay * ay) < 1.0f;
+            bool in_inner = bx > 0 && by > 0 && (dx * dx) / (bx * bx) + (dy * dy) / (by * by) <= 1.0f;
+            if (in_outer && !in_inner)
+                SDL_RenderPoint(s->renderer, r->x + (float)x, r->y + (float)y);
+        }
+    }
+}
+
 static void render_comp(Scene *s, Comp *c)
 {
     if (!comp_drawable(c))
@@ -2126,40 +1819,40 @@ static void render_comp(Scene *s, Comp *c)
         return;
     if (c->baked_overlay)
         return;
-    if (!c->tex) {
-        /* Components without a bitmap can still have a VCL Color; the puzzle
-           slots (p01…p14) are red rectangles. */
-        if (c->has_color && c->cls == CC_ZAMIEN && s->module == 11 &&
-            c->name[0] == 'p' && isdigit((unsigned char)c->name[1])) {
-            SDL_FRect r;
-            comp_rect(s, c, &r);
-            /* Drawn like VCL Canvas.Rectangle: a 1-px black pen on the
-               rectangle's own edge, the Color brush inside; touching cells
-               thus show a 2-px line (observed under Wine, R8 puzzle-11002). */
+    /* THotSpot.Paint (ABC.EXE 1018:138b) after SetFrame (1018:103c) picks
+       the number: _BMPNumerSpecial when _Special, else the normal or
+       abnormal one.  Then:
+         -2  nothing
+          0  the background under the component (virtual +0x7c, 1018:1804)
+         -1  Canvas.Rectangle(0,0,W,H): default 1-px black pen, Color brush
+         -3  Rectangle(2,2,W-2,H-2), 4-px pen in Color, clear brush
+         -4  the same as an Ellipse
+         n   bitmap frame n (source x = (n-1) * width / _BMPIlosc). */
+    int n = comp_frame_selector(c);
+    if (n == -2)
+        return;
+    if (n <= 0) {
+        SDL_FRect r;
+        comp_rect(s, c, &r);
+        if (n == 0) {
+            draw_background_under(s, &r);
+        } else if (n == -1) {
             SDL_SetRenderDrawColor(s->renderer, 0, 0, 0, 255);
             SDL_RenderFillRect(s->renderer, &r);
             SDL_FRect fill = {r.x + 1, r.y + 1, r.w - 2, r.h - 2};
             SDL_SetRenderDrawColor(s->renderer, (c->color >> 16) & 0xFF,
                                    (c->color >> 8) & 0xFF, c->color & 0xFF, 255);
             SDL_RenderFillRect(s->renderer, &fill);
+        } else if (n == -3 || n == -4) {
+            draw_pen4_outline(s, &r, c->has_color ? c->color : 0, n == -4);
         }
         return;
     }
-    int sel = comp_frame_selector(c);
-    if (c->hover_only) {
-        /* Word-screen overlays live above the baked `tlo` art and are shown
-           only while hovered.  Their normal frame is the highlight image. */
-        if (c->state != ST_ABNORMAL)
-            return;
-        sel = c->normal;
-    }
-    if (sel < 0)
+    if (!c->tex)
         return;
-    int frame = sel == 0 ? 1 : sel;
+    int frame = n;
     if (frame > c->frame_count)
         frame = c->frame_count;
-    if (frame < 1)
-        return;
     SDL_FRect dst;
     comp_rect(s, c, &dst);
     SDL_FRect src;
@@ -2174,16 +1867,7 @@ static void render_comp(Scene *s, Comp *c)
         dst.w = (float)c->width;
         dst.h = (float)c->height;
     }
-    bool clip = (s->module == 11 && c->placed && c->slot_w > 0 && c->slot_h > 0);
-    if (clip) {
-        SDL_Rect cr = {(int)dst.x + c->content_off_x,
-                       (int)dst.y + c->content_off_y,
-                       c->slot_w, c->slot_h};
-        SDL_SetRenderClipRect(s->renderer, &cr);
-    }
     SDL_RenderTexture(s->renderer, c->tex, &src, &dst);
-    if (clip)
-        SDL_SetRenderClipRect(s->renderer, NULL);
 }
 
 void scene_render(Scene *s)

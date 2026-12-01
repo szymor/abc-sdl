@@ -6,6 +6,7 @@
 #   click X Y            move there, then click (window coordinates, 640x480)
 #   quick X Y            move and click at once (no pause: hub wagons in the
 #                        edge-scroll zone are hit before the train moves)
+#   drag X1 Y1 X2 Y2     press at 1, move to 2, release
 #   move X Y             move only (hover)
 #   wait MS              extra wait (real time for Wine, virtual for the port)
 #   rest X Y             where the pointer parks before the capture
@@ -34,7 +35,7 @@ click 317 308
 screen letter-a-still FLiterka
 click 317 308            # lands on the record player; the pointer stays there
 rest 317 308
-known the port polls hover every frame, so the record player shows its hover frame under the still pointer; the original waits for a mouse move (seen under Wine; confirm on Windows, R3)
+note hover changes only on a mouse move (THotSpot, ABC.EXE 1018:1bc6); whether Windows 3.1 sends a move when a window appears under the cursor is still to be checked on Windows
 
 screen word-3001 FTelewizorek
 click 317 308
@@ -45,10 +46,27 @@ click 317 308
 click 281 364
 click 501 398
 
+screen zg1-15001-ok FZgadyw1
+click 317 308
+click 281 364
+click 501 398
+click 560 180            # the correct object: AnimOK plays
+wait 10000               # until the animation has finished (timers differ under Wine)
+known with --original the port returns to the word screen 8.4 s after success (no-auto-return off); the original was still on the game after 10 s (R3: trace TfZgadyw1)
+note TAnimujBMP has no mask flags, so THotSpot.Paint copies its frames opaque (ABC.EXE 1018:150a)
+
 screen puzzle-11002 Puzzle
 click 317 308
 click 97 183
 click 501 398
+
+screen puzzle-11002-placed Puzzle
+click 317 308
+click 97 183
+click 501 398
+click 246 449            # pick the first piece (the original does not drag: a press-move-release leaves it)
+click 83 53              # and place it on its slot
+rest 600 300
 
 screen colour-10006 Kolorowanka
 click 317 308
@@ -62,7 +80,7 @@ click 501 398
 
 screen hub-gap FCiuchcia
 click 384 308            # between wagons A and B: no box
-known the port's wagon boxes come from the strip mask, not from _Obl*; it opens letter A here (R3)
+note wagon hot spots from _Obl* (ABC.EXE 1010:0b00)
 
 screen letter-b FLiterka
 quick 492 313
@@ -101,6 +119,17 @@ wait 15000
 click 250 308
 click 314 102
 click 501 398
+
+screen szczeg-13125-found FSzczegoly
+move 636 308
+wait 15000
+click 250 308
+click 314 102
+click 501 398
+click 184 174            # difference x2 (156,146 56x56)
+mask 156 146 56 56 wide-pen ellipse rasteriser (Wine's GDI vs the port)
+mask 479 146 56 56 wide-pen ellipse rasteriser (Wine's GDI vs the port)
+note found differences turn abnormal: frame -4, a 4-px Ellipse in Color (ABC.EXE 1018:138b)
 
 screen zg4-18126 FZgadyw4
 move 636 308

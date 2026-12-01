@@ -25,3 +25,11 @@ void clock_advance(uint64_t ms)
 {
     virtual_now += ms;
 }
+
+int clock_win16_period(int interval_ms)
+{
+    const int tick = 55;
+    if (interval_ms <= tick)
+        return tick;
+    return (interval_ms + tick - 1) / tick * tick;
+}

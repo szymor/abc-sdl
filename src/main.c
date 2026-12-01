@@ -1023,6 +1023,7 @@ int main(int argc, char **argv)
                 map_mouse(&dst, ev.motion.x, ev.motion.y, &x, &y);
                 scene->mouse_x = x;
                 scene->mouse_y = y;
+                scene_pointer_moved(scene);
                 break;
             }
             case SDL_EVENT_MOUSE_BUTTON_DOWN:

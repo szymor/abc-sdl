@@ -78,14 +78,17 @@ data names but the disc lacks disables its button in the original too.
 A/B/C/V, word 3001 and one game of each module 10–18; puzzle board slots (drawn like
 `Canvas.Rectangle`, fixed by R8).
 
-**Known differences found by R8 (fix in R3):** train wagon hit boxes (the original uses the `_Obl*`
-geometry); hover under a pointer that has not moved since the scene changed.
+**Traced in `ABC.EXE` (R3, 2026-12-01; addresses in `docs/abc-re/docs/08-traced-engine.md`):** train
+wagon hot spots and edge scrolling (`TPrzesunBMP`, 1010:0b00/0e82); hover only on mouse moves
+(`THotSpot`/`TImageHotSpot`, 1018:1bc6, 1d31, 1da1, 248b); drawing by frame number and masks, no
+colour keys (1018:138b, 0ee7); `TAnimujBMP` stepping (1000:3a9d); puzzle placement (1008:1509);
+Win16 timers at the 55 ms tick. The fix `no-auto-return`'s off-state (auto-return 8.4 s after a
+Zgadywanka 1 success) disagrees with Wine, where the game was still up after 10 s; to trace.
 
-**Claimed original, needs evidence (R3):** task cue on entering a game; transparency (silhouette masks, border-connected black and magenta keys, puzzle corner colour);
-crayon toolbar animation; TELEFON static frame swap; letter-playground hover patch; maze collision
+**Claimed original, needs evidence (R3):** task cue on entering a game; crayon toolbar animation; TELEFON static frame swap; letter-playground hover patch; maze collision
 orientation; layout of `alClient` backgrounds at 640×480; word-screen hover overlays.
 
 **Port additions (marked, may stay on):** ESC back/quit; F11 or Alt+Enter fullscreen; F10 scaling mode; F12
-screenshot; mouse wheel and arrow keys scroll the train; PNG export with toast messages; all touch
+screenshot; mouse wheel and arrow keys scroll the train; dragging a puzzle piece onto its slot; PNG export with toast messages; all touch
 controls; the addon fallback directory; the IGLO photo built from the CC BY photo in `addon/IGLO/`
 and the disc's TV border (`src/recipes.c`).

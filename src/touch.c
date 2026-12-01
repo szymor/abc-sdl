@@ -115,8 +115,10 @@ void touch_up(TouchInput *t, Scene *s)
     case TOUCH_REVEAL:
         return;   /* the pointer is held on the revealed object */
     case TOUCH_TRAIN:
-        if (!t->dragged)
+        if (!t->dragged) {
+            modules_train_aim(s, lx, ly);   /* a tap is not a move: no edge scrolling */
             scene_click(s, lx, ly);
+        }
         return;
     case TOUCH_MAZE:
         scene_mouse_up(s, lx, ly);

@@ -23,11 +23,11 @@ The reverse-engineering specification this port is based on lives in
 | DFM/FRM parser | complete — all **294 scenes / 6330 component streams** parse with 0 errors |
 | Scene manager | complete — ID-driven navigation, 640×480 logical canvas, letterboxed scaling |
 | Splash (Winietka) | complete — 4 s timer, click to skip, plays `WAV/00.WAV` |
-| Train hub (Ciuchcia) | complete — 24 calibrated wagon hitboxes, edge scrolling, persistent scroll position, mouse wheel, exit, credits video |
+| Train hub (Ciuchcia) | complete — wagon hot spots and edge scrolling traced from `TPrzesunBMP` (`_Obl*`, `_MarginesX`, `_MaxXSpeed`), persistent scroll position, mouse wheel, exit, credits video |
 | Letter playground (Literka) | complete — hover-reveal objects, all 24 letters; touch reveals with a first tap (`src/touch.c`) |
 | Word screen (Telewizorek) | complete — titles, sprites, word arrows, letter buttons, train icon, MIDI |
 | Colouring book (Kolorowanka) | complete — 14-colour palette with normal/selected swatch shapes, centre sampling, line-mask flood fill, reset, PNG export |
-| Puzzle (Puzzle) | complete — drag or click-to-place, index pairing, completion |
+| Puzzle (Puzzle) | complete — click-to-place (drag is a port addition), index pairing, completion |
 | Assemble (Skladanka) | complete — one-click part placement into `_MapHS` slots, map-relative images, alternative designs, completion |
 | Spot the difference (Szczegoly) | complete — paired differences, highlights, completion |
 | Maze (Labirynt) | complete — 1-bpp collision map, cursor-following player, good/bad exits |
@@ -323,16 +323,13 @@ turns off a single one:
   disc's photo stills (`src/recipes.c`), shown silently for 5 s. Disabled buttons use the
   flat yellow placeholder baked into `tlo`; no translucent hotspot tint is
   drawn over it.
-* **Puzzle board:** the `p01…p14` slots are filled with their VCL `Color` and
-  a black grid, matching the original red board instead of showing the word
-  picture through the cells.
-* **Transparency:** the train strip and the pencil toolbar use their 1-bpp
-  silhouette masks as alpha (this preserves the crayons' graphite tips and
-  black dots); shape masks (e.g. the pineapple in letter A) are applied the
-  same way. Animation backdrops remove only border-connected black, so
-  interior black artwork is kept. Magenta is keyed only when it forms the
-  border-connected backdrop, so opaque magenta artwork such as PIES' rabbit
-  body stays solid.
+* **Drawing (traced, `ABC.EXE` 1018:138b):** a component draws by its current
+  frame number: -2 nothing, 0 the background picture under it, -1 a
+  `Canvas.Rectangle` (1-px black pen, `Color` brush: the red puzzle slots),
+  -3/-4 a 4-px rectangle/ellipse outline in `Color` (Szczegoly's found
+  differences), n bitmap frame n. Bitmaps are opaque; only components with
+  `_BMPMapGraph`/`_BMPMapGraphConst` are masked, as (background AND mask) OR
+  frame (1018:0ee7). There is no colour key (no magenta or black keying).
 * **Crayon toolbar:** `kHelp`, `kReset`, `kPrint` and `kBack` animate
   independently, not as a batch. Each starts hidden with its triangular tip
   visible (`_DoKiedyWsowac` pixels), rises when hovered, and slides back down
@@ -362,22 +359,13 @@ turns off a single one:
   into syllables (`CYM BAL KI`) only while hovered. The syllable strip is a
   separate pre-rendered bitmap blitted at native size, not runtime text; its
   lettering is slightly lighter than the baked title, as on the disc.
-* **Puzzle borders and alignment:** the piece sheets use their per-scene
-  corner colour as the VCL transparent colour, so the pink/purple/green
-  borders no longer show between placed pieces. The placed frame's transparent
-  border is compensated by its measured content offset, and the piece is
-  clipped to its slot, so picture chunks line up instead of shifting by
-  2–4 px. Anti-aliased edge pixels are excluded from the content rectangle,
-  and only border-connected tray-colour pixels are keyed, so a one-pixel
-  fringe cannot leave the background colour inside the assembled picture.
-  Selecting a piece switches its tinted tray frame to the original-colour
-  frame; no selection rectangle is drawn. Wrong assignments clear the
-  selection and restore the tray frame. While dragged, the piece is rendered
-  above the assembled picture. Its measured content rectangle stays opaque;
-  only pixels outside it are made transparent,
-  so picture areas matching the tray colour never become holes. The same
-  measurement excludes one-pixel tray-colour border columns that would
-  otherwise show as vertical bars in the assembled picture.
+* **Puzzle placement (traced, 1008:1509):** a piece is picked by a click and
+  placed by a click on its slot. A correct slot turns the piece and the slot
+  special (frame -2, nothing drawn), so the tray shows its background and the
+  slot the puzzle picture underneath; no piece bitmap is moved. Selecting a
+  piece switches its tinted tray frame to the original-colour frame. Dragging
+  a piece onto its slot is a port addition (the original ignores a
+  press-move-release).
 * **Colouring palette and fill:** the rounded swatches are baked into `tlo`;
   the selected colour is the separate bow-tie-shaped sprite and is the only
   palette sprite shown (initial selection: green). Swatch colours come from
@@ -434,11 +422,10 @@ and documents the inference:
   target frame is shown. Alternative parts replace the same slot; clicking the
   same part again takes it out. Completion counts distinct filled slots, not
   pieces.
-* **Puzzle** — pieces `kNN` and slots `pNN` pair by index; the tray state keeps
-  the original magenta key rectangle, as the original does, and the board uses
-  the per-cell VCL colours plus black grid lines.
-* **Spot the difference** — found pairs are highlighted with the components'
-  `Color` (red) outlines on both pictures.
+* **Puzzle** — pieces `kNN` and slots `pNN` pair by index; pieces draw opaque,
+  the board slots are `Canvas.Rectangle`s in their `Color`.
+* **Spot the difference** — found pairs turn abnormal and draw a 4-px ellipse
+  in the components' `Color` on both pictures.
 
 ---
 

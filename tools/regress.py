@@ -83,6 +83,8 @@ def parse_screens(path):
                 raise ValueError('step before the first "screen"')
             elif op in ('click', 'move', 'quick'):
                 cur.steps.append((op, int(f[1]), int(f[2])))
+            elif op == 'drag':
+                cur.steps.append(('drag', int(f[1]), int(f[2]), int(f[3]), int(f[4])))
             elif op == 'wait':
                 cur.steps.append(('wait', int(f[1])))
             elif op == 'rest':
@@ -233,6 +235,20 @@ class Original:
             if st[0] == 'wait':
                 time.sleep(st[1] / 1000)
                 continue
+            if st[0] == 'drag':
+                _, x1, y1, x2, y2 = st
+                self.xdo('mousemove', str(org[0] + x1), str(org[1] + y1))
+                time.sleep(0.3)
+                self.xdo('mousedown', '1')
+                time.sleep(0.2)
+                self.xdo('mousemove', str(org[0] + x1 + 20), str(org[1] + y1 - 20))
+                time.sleep(0.2)
+                self.xdo('mousemove', str(org[0] + x2), str(org[1] + y2))
+                time.sleep(0.3)
+                self.xdo('mouseup', '1')
+                _, ok = self.settle(org, 1.0)
+                stable &= ok
+                continue
             _, x, y = st
             self.xdo('mousemove', str(org[0] + x), str(org[1] + y))
             if st[0] != 'quick':
@@ -262,16 +278,30 @@ def port_shot(port, data, scr, out, tmp):
     script = os.path.join(tmp, scr.name + '.txt')
     with open(script, 'w') as f:
         f.write('scene 1001\nwait 1000\n')
+        last = None
         for st in scr.steps:
+            if st[0] == 'drag':
+                last = (st[3], st[4])
+            elif st[0] != 'wait':
+                last = (st[1], st[2])
             if st[0] == 'wait':
                 f.write(f'wait {st[1]}\n')
             elif st[0] == 'quick':
                 f.write(f'click {st[1]} {st[2]}\nwait {PORT_STEP_MS}\n')
+            elif st[0] == 'drag':
+                _, x1, y1, x2, y2 = st
+                f.write(f'move {x1} {y1}\nwait 300\ndown {x1} {y1}\nwait 200\n'
+                        f'move {x1 + 20} {y1 - 20}\nwait 200\nmove {x2} {y2}\nwait 300\n'
+                        f'up {x2} {y2}\nwait {PORT_STEP_MS}\n')
             else:
                 f.write(f'move {st[1]} {st[2]}\nwait 300\n')
                 if st[0] == 'click':
                     f.write(f'click {st[1]} {st[2]}\nwait {PORT_STEP_MS}\n')
-        f.write(f'move {scr.rest[0]} {scr.rest[1]}\nwait {PORT_STEP_MS}\nshot {out}\n')
+        # Parking where the pointer already is is no mouse move (xdotool sends
+        # no motion either), so the port gets no move then.
+        if last != scr.rest:
+            f.write(f'move {scr.rest[0]} {scr.rest[1]}\n')
+        f.write(f'wait {PORT_STEP_MS}\nshot {out}\n')
     env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy')
     p = subprocess.run([port, '--data', data, '--mute', '--original', '--start', '1001',
                         '--script', script], env=env, capture_output=True, text=True)

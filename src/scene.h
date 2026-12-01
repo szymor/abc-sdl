@@ -52,11 +52,7 @@ typedef struct Comp {
 
     SDL_Texture *tex;
     int tex_w, tex_h, frame_w, frame_h, frame_count;
-    int content_off_x, content_off_y;
-    int content_w, content_h;
     int slot_w, slot_h;
-    bool key_magenta;
-    bool key_corner;
 
     unsigned char *mask;      /* 1 byte per pixel, 1 = hit */
     int mask_w, mask_h;
@@ -87,10 +83,16 @@ typedef struct Comp {
     int slide_max, slide_speed;
     float slide;              /* TWysunBMP: current downward offset */
 
-    /* Train strip */
-    int box_count;
-    SDL_Rect boxes[24];
-    int box_targets[24];
+    /* Train strip (TPrzesunBMP, ABC.EXE 1010:0b00 MouseMove, 1010:0e82
+       timer): wagon hot spots from the _Obl* properties, edge scrolling
+       from _MarginesX/_MaxXSpeed. */
+    int obl_start, obl_edge, obl_gap, obl_len, obl_thick, obl_count;
+    int obl_ntargets;
+    int obl_targets[64];
+    int margin_x, max_x_speed, timer_interval;
+    int train_speed;          /* px per timer tick, positive scrolls towards the start */
+    int train_target;         /* scene of the wagon under the last mouse move, 0 = none */
+    uint64_t train_next_tick;
 
     /* Maze */
     int max_speed, entry_x, entry_y;
@@ -201,7 +203,6 @@ typedef struct Scene {
 
 Scene *scene_load(SDL_Renderer *r, const char *data_root, const char *addon_root, int id);
 char *scene_resolve_asset(Scene *s, const char *win_path);
-void scene_apply_puzzle_alpha(Scene *s);
 void scene_free(Scene *s);
 void scene_update(Scene *s, float dt);
 void scene_render(Scene *s);
@@ -247,6 +248,10 @@ void modules_save_train_scroll(Scene *s);
 /* Train hub: is (x, y) on the wagon strip; scroll it to `scroll` (clamped). */
 bool modules_train_strip_at(Scene *s, int x, int y);
 void modules_train_scroll_to(Scene *s, int scroll);
+/* Point the train at the wagon under x,y without a mouse move (touch tap). */
+void modules_train_aim(Scene *s, int x, int y);
+/* A mouse move reached the scene (after hover). */
+void modules_pointer_moved(Scene *s);
 bool modules_click(Scene *s, int x, int y, Comp *hit);
 void modules_render_overlay(Scene *s);
 const char *scene_word_title(int word);
