@@ -213,7 +213,7 @@ echo "== cursors"
 # Windows cursor rule (AND 0/XOR 0 black, AND 0/XOR 1 white, AND 1
 # transparent): the brush has 98 black and 110 white pixels.  The maze letter
 # is the scene's LIT_* cursor (TLabirynt _KursorObiekt).
-EXE=$(find "$DATA" -maxdepth 1 -iname abc.exe | head -n1)
+EXE=$(find -L "$DATA" -maxdepth 1 -iname abc.exe | head -n1)
 "$TOOL" dump-cursor "$EXE" PEDZEL | grep -q "black 98 white 110 transparent 816 inverted 0"
 printf 'scene 14016\nwait 100\nmove 200 300\nwait 200\n' > "$TMP/cur.txt"
 ABC_DEBUG=1 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --script "$TMP/cur.txt" \
@@ -222,7 +222,7 @@ grep -q "cursor LIT_C loaded (32x32, hotspot 16,16)" "$TMP/cur.log"
 echo "   brush colours follow the Windows AND/XOR rule; the maze letter is LIT_C"
 
 echo "== MIDI music (OPL3 FM)"
-MIDIDIR=$(find "$DATA" -maxdepth 1 -iname midi -type d | head -n1)
+MIDIDIR=$(find -L "$DATA" -maxdepth 1 -iname midi -type d | head -n1)
 n=0
 for f in "$MIDIDIR"/*.[Mm][Ii][Dd]; do
     "$TOOL" dump-midi "$f" > "$TMP/mididump.txt"
@@ -600,7 +600,7 @@ grep -q "scene=3046 .*video=0" "$TMP/addon.log"
 # Exercise the fallback with a throw-away addon built from the user's own
 # disc (never committed): any disc clip stands in for the missing photo.
 mkdir -p "$TMP/addon/AVI"
-cp "$(find "$DATA" -maxdepth 2 -iname '9_2.avi' | head -n1)" "$TMP/addon/AVI/46_2.AVI"
+cp "$(find -L "$DATA" -maxdepth 2 -iname '9_2.avi' | head -n1)" "$TMP/addon/AVI/46_2.AVI"
 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --addon "$TMP/addon" --mute \
     --script "$TMP/addon.txt" > "$TMP/addon2.log" 2>&1
 grep -q "scene=3046 .*video=1" "$TMP/addon2.log"

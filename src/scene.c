@@ -2133,13 +2133,15 @@ static void render_comp(Scene *s, Comp *c)
             c->name[0] == 'p' && isdigit((unsigned char)c->name[1])) {
             SDL_FRect r;
             comp_rect(s, c, &r);
-            /* The red puzzle cells have black grid lines around them. */
-            SDL_FRect border = {r.x - 2, r.y - 2, r.w + 4, r.h + 4};
+            /* Drawn like VCL Canvas.Rectangle: a 1-px black pen on the
+               rectangle's own edge, the Color brush inside; touching cells
+               thus show a 2-px line (observed under Wine, R8 puzzle-11002). */
             SDL_SetRenderDrawColor(s->renderer, 0, 0, 0, 255);
-            SDL_RenderFillRect(s->renderer, &border);
+            SDL_RenderFillRect(s->renderer, &r);
+            SDL_FRect fill = {r.x + 1, r.y + 1, r.w - 2, r.h - 2};
             SDL_SetRenderDrawColor(s->renderer, (c->color >> 16) & 0xFF,
                                    (c->color >> 8) & 0xFF, c->color & 0xFF, 255);
-            SDL_RenderFillRect(s->renderer, &r);
+            SDL_RenderFillRect(s->renderer, &fill);
         }
         return;
     }

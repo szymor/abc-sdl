@@ -1,0 +1,110 @@
+# R8 screen list: what tools/regress.py compares between the original under
+# Wine and the port (--original).  Every screen starts from a fresh start of
+# the original at the train hub (scene 1001); the port starts at 1001 too.
+#
+#   screen NAME FORM     FORM = the original's window name once there
+#   click X Y            move there, then click (window coordinates, 640x480)
+#   quick X Y            move and click at once (no pause: hub wagons in the
+#                        edge-scroll zone are hit before the train moves)
+#   move X Y             move only (hover)
+#   wait MS              extra wait (real time for Wine, virtual for the port)
+#   rest X Y             where the pointer parks before the capture
+#                        (default 320 2; a Win16 form gets no event when the
+#                        pointer leaves it, so it must rest on a neutral spot)
+#   mask X Y W H WHY     ignore a rectangle (before the first screen: always)
+#   note TEXT            shown in the report
+#   known TEXT           a known port difference (reported, not a failure;
+#                        a known screen that starts to match is a failure
+#                        until this line is removed)
+#
+# Train wagons: the original's hit boxes come from the strip's _Obl*
+# properties (probed under Wine 2026-12-01): box k spans x 290+157k .. +90,
+# y 283..343 (_OblOdPoczatku 290, _OblGrubosc 90, _OblOdleglosc 67,
+# _OblOdBrzegu 45, _OblDlugosc 60).  A is at 317; B (492) and C (620) lie in
+# the edge-scroll zone and need "quick".  Further letters: hold the pointer at
+# the right edge until the train stops at its end (same position in both);
+# V (2022) is then at 250, 2023 at 330, 2024 at 480.
+# Word screens: the game button (KlGra) is at 501 398.
+
+screen hub FCiuchcia
+
+screen letter-a FLiterka
+click 317 308
+
+screen letter-a-still FLiterka
+click 317 308            # lands on the record player; the pointer stays there
+rest 317 308
+known the port polls hover every frame, so the record player shows its hover frame under the still pointer; the original waits for a mouse move (seen under Wine; confirm on Windows, R3)
+
+screen word-3001 FTelewizorek
+click 317 308
+click 281 364            # record player (shown on hover)
+
+screen zg1-15001 FZgadyw1
+click 317 308
+click 281 364
+click 501 398
+
+screen puzzle-11002 Puzzle
+click 317 308
+click 97 183
+click 501 398
+
+screen colour-10006 Kolorowanka
+click 317 308
+click 393 208
+click 501 398
+
+screen sklad-12007 FSkladanka
+click 317 308
+click 235 232
+click 501 398
+
+screen hub-gap FCiuchcia
+click 384 308            # between wagons A and B: no box
+known the port's wagon boxes come from the strip mask, not from _Obl*; it opens letter A here (R3)
+
+screen letter-b FLiterka
+quick 492 313
+
+screen zg2-16010 FZgadyw2
+quick 492 313
+click 311 336
+click 501 398
+
+screen zg3-17012 FZgadyw3
+quick 492 313
+click 142 300
+click 501 398
+
+screen letter-c FLiterka
+quick 620 313
+
+screen maze-14016 FLabirynt
+quick 620 313
+click 282 354
+click 501 398
+
+screen hub-end FCiuchcia
+move 636 308
+wait 15000
+rest 320 200
+
+screen letter-v FLiterka
+move 636 308
+wait 15000
+click 250 308
+
+screen szczeg-13125 FSzczegoly
+move 636 308
+wait 15000
+click 250 308
+click 314 102
+click 501 398
+
+screen zg4-18126 FZgadyw4
+move 636 308
+wait 15000
+click 250 308
+click 498 278
+click 501 398

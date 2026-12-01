@@ -28,15 +28,15 @@ alters these. The conformance review and repair steps R0–R9 are in
 | 4 | All content | Done: 294 scenes, all modules playable |
 | 5 | Widgets | Done (crayon toolbar, palette, puzzle tray) |
 | 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors drawn into the picture with correct colours, maze uses `LIT_*` (R5); settings file done (R6); licence notices in the app missing (R9) |
-| 7 | Regression harness against the original | Not started (R8). Self-consistency tests in `tests/run.sh` run on a virtual clock and repeat exactly; `tools/check` adds sanitizers and fuzzing (R7, 2026-12-01). |
-| R | Repair steps R0–R9 | R0, R1, R2, R6, R7, R5 done (2026-12-01); next R8, R3, R4, R9 (owner's order); R1.5 history rewrite waits for the owner |
+| 7 | Regression harness against the original | Done (R8, 2026-12-01): `tools/regress.py` compares 18 screens with the original under Wine, 16 pixel-identical, 2 known differences for R3. Self-consistency tests in `tests/run.sh` run on a virtual clock and repeat exactly; `tools/check` adds sanitizers and fuzzing (R7). |
+| R | Repair steps R0–R9 | R0, R1, R2, R6, R7, R5, R8 done (2026-12-01); next R3, R4, R9 (owner's order); R1.5 history rewrite waits for the owner |
 
 ## Risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Many game rules come from observation, not code (README "ambiguous data" list, transparency heuristics) | Behaviour may differ from the original in untested paths | R3: trace the rules in `ABC.EXE`, label the evidence |
-| No pixel comparison with the original | Regressions and wrong guesses go unnoticed | R8 harness, using an "original" profile with all port fixes off |
+| Pixel comparison covers 18 start-of-screen states only | Differences in later states (hover, drags, finished games) go unnoticed | Extend `tests/regress/screens.txt` as R3 traces each rule; run `tools/regress.py` after every milestone |
 | Video is timed by the wall clock | A/V drift on slow devices | R4: drive video from the audio clock |
 | Delphi 1 NE decompilation is hard; tool support is uncertain | R3 is slow | Start from DFM event-handler names and strings; trace only the rules the port needs |
 | The public `latest` release and git history still contain the removed OGG and addon files | Disc-derived content stays downloadable | Owner decides whether to replace the release and rewrite history (R1.5) |
@@ -74,8 +74,14 @@ Corrections found while wiring them (2026-12-01): a letter-playground object's r
 continuing over the word screen is the original's behaviour (abc-re §5.3), not a fix; a clip the
 data names but the disc lacks disables its button in the original too.
 
-**Claimed original, needs evidence (R3):** task cue on entering a game; puzzle board VCL colours and
-grid; transparency (silhouette masks, border-connected black and magenta keys, puzzle corner colour);
+**Confirmed by pixel comparison under Wine (R8, 2026-12-01):** the first screen of the hub, letters
+A/B/C/V, word 3001 and one game of each module 10–18; puzzle board slots (drawn like
+`Canvas.Rectangle`, fixed by R8).
+
+**Known differences found by R8 (fix in R3):** train wagon hit boxes (the original uses the `_Obl*`
+geometry); hover under a pointer that has not moved since the scene changed.
+
+**Claimed original, needs evidence (R3):** task cue on entering a game; transparency (silhouette masks, border-connected black and magenta keys, puzzle corner colour);
 crayon toolbar animation; TELEFON static frame swap; letter-playground hover patch; maze collision
 orientation; layout of `alClient` backgrounds at 640×480; word-screen hover overlays.
 

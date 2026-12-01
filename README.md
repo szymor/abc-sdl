@@ -471,6 +471,24 @@ EXE-resource readers (clang; seeded from your disc into the git-ignored
 DATA=docs/abc-re/abc tools/check --fuzz 60
 ```
 
+### Comparison with the original (R8)
+
+`tools/regress.py` runs the original `ABC.EXE` under Wine on a private Xvfb
+display and the port with `--original`, drives both through the screens in
+[`tests/regress/screens.txt`](tests/regress/screens.txt) and compares the
+pictures pixel by pixel. It needs Wine with Win16 support, Xvfb, xdotool,
+ImageMagick and Pillow, and the extracted disc folder (not an image). It works
+on a copy of `ABC.EXE` with the 256-colour check patched out (one byte), kept
+with the Wine prefix and the report in `~/.cache/abc-sdl/regress/`. Captures
+are pictures of the disc: never commit them.
+
+```bash
+tools/regress.py --data /path/to/disc
+```
+
+Screens marked `known` are differences still to be fixed; the run fails on
+any other difference, or if a known one starts to match.
+
 Individual tools:
 
 Data validation (no window needed; the folder or the CD image):

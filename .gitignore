@@ -45,3 +45,4 @@ android/app/libs/*.aar
 
 # FFmpeg is built by tools/ndk-build-ffmpeg.sh
 third_party/ffmpeg/
+__pycache__/

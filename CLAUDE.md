@@ -50,6 +50,10 @@ DATA="$DATA" tools/check --fuzz 60
 ```
 
 ```bash
+tools/regress.py --data "$DATA"   # R8: pixel comparison with the original under Wine (~5 min)
+```
+
+```bash
 SDL_VIDEODRIVER=dummy ./build/abc-sdl --data "$DATA" --mute --shot 3016 --out /tmp/3016.png
 ```
 

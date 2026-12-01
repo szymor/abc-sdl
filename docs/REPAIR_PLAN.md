@@ -326,6 +326,30 @@ client area with the port's (cursor hidden both sides); masks for Wine-only and 
 differences; report + diff images; a deliberately wrong shot must fail. Screenshots stay
 uncommitted. Run after every later milestone.
 
+*Status 2026-12-01: done.* `tools/regress.py` with the screen list `tests/regress/screens.txt`
+(18 screens: hub, letters A/B/C/V, a word screen, one game of every module 10–18, the hub at
+the end of its travel). Per screen: a fresh start of the colour-patched original under Wine on a
+private Xvfb, the clicks via xdotool, waiting until the picture stops changing; arrival is
+checked by the window name of the expected form; the client area is compared with the port's
+`--original` run of the same clicks (virtual time). The X cursor never appears in captures; the
+pointer parks on a neutral spot (a Win16 form gets no event when it leaves). A built-in
+self-check compares a pair that must differ and refuses to report if it matches. Report and
+diff images go to `~/.cache/abc-sdl/regress/report/`. No mask was needed: the one-byte colour
+patch only changes the start-up branch, and no Wine-only pixel difference showed up.
+First run: 16 of 18 screens pixel-identical; findings:
+- Puzzle slots were drawn with a 2-px frame outside their rectangle; the original draws them
+  like `Canvas.Rectangle` (1-px black pen on the rectangle's edge, `Color` brush inside).
+  Fixed.
+- Train hub hit boxes (known difference, R3): the original's wagon boxes follow the strip's
+  `_Obl*` properties exactly (probed): box k spans x `290+157k .. +90`, y `283..343`
+  (`_OblOdPoczatku` 290, `_OblGrubosc` 90 wide, `_OblOdleglosc` 67 apart, `_OblOdBrzegu` 45
+  below the strip top, `_OblDlugosc` 60 high). The port derives boxes from the strip's mask
+  and opens letter A at x 384, where the original has a gap.
+- Hover under a still pointer (known difference, R3): the port polls hover every frame, so a
+  new scene shows the hover frame of whatever lies under the resting pointer; under Wine the
+  original changes hover only on a mouse move. Confirm on real Windows before changing.
+- Test-suite fix: `tests/run.sh` follows symlinks when locating files in `DATA`.
+
 ### R9 — Packaging and licences
 Add third-party notices (SDL, FFmpeg configuration, synth, SoundFont) and a "content belongs to its
 owners; no game data included" note to every package. Optionally build SDL statically / vendor
