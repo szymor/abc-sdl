@@ -335,8 +335,14 @@ additions. Move every D2 "port fix" behind a switch (off by default under the de
   into `abc-tool` (`self-test`, `dump-midi`, `render-midi`; the FM synth now lives in `abc_core`);
   `$ABC_ADDON` dropped (`--addon` covers it); number options are checked; `--help` groups playing
   and development options and lists every script command.*
-- *Open: Android still imports a folder; picking an image there through SDL's file dialog and
-  reading it in place (persisted URI permission) is left for later (R9 or a follow-up).*
+- *Android image picking (2026-12-01, after R9): the setup screen also takes a CD image, kept
+  with a persisted URI permission and read in place: the app passes the open descriptor as
+  `--data /proc/self/fd/N` and `image_fopen` (`src/util.c`) reads through it without reopening.
+  `DiscImageProbe.java` mirrors the reader's layout detection and the content-root rule; it and
+  the native reader agree on the disc image, plain ISOs with the game at the root or one folder
+  down, an ISO without the game and a non-image (desktop JDK with stand-ins for `android.system`).
+  `tests/run.sh` reads the image through a descriptor and refuses an empty one and a pipe. Not
+  yet built or run on a device.*
 
 Split the CMake build into a headless `abc_core` library (util, dfm, NE resource reader, BMP/WAV
 readers) and the player; add `abc-tool` with `dump-scene`, `dump-bmp`, `dump-cursor`,

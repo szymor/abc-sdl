@@ -2,9 +2,9 @@
 
 The Android build is a normal SDL3 app with a small Java content-import
 front-end.  **The APK contains no game data.**  On first launch the user
-selects the `abc/` folder extracted from their own CD; the app copies it into
-private app storage and the native engine then reads ordinary filesystem
-paths.
+picks either a CD image of their own disc (`.iso`, `.mdf`, `.bin`), which the
+engine reads in place with no copy, or the `abc/` folder extracted from it,
+which the app copies into private app storage.
 
 The `addon/` tree is embedded in the APK and replaces the private copy every
 time the game starts; there is no add-on folder picker.  It may hold only
@@ -85,11 +85,29 @@ the same colour the script uses for the legacy icons; the blocks stay inside
 Android's circular safe zone.  (An earlier icon was the train from `ABC.EXE`;
 it was disc-derived and has been replaced.)
 
-## First run: importing the CD data
+## First run: choosing the CD data
 
 The launcher activity is `SetupActivity`.
 
-1. Choose **Wybierz folder danych** and select the folder that contains
+### A CD image (no copy)
+
+Choose **Wybierz obraz płyty** and pick the image file (for example `ABC.mdf`
+copied to the phone).  `DiscImageProbe` checks it in a few sector reads: a
+regular, seekable file with an ISO 9660 volume in one of the layouts
+`src/discimage.c` reads, and `ABC.EXE` plus `FRM/` in its root or one folder
+down.  The app keeps a persistable read permission for the file.  When the
+game starts, `ContentStore` opens it once per process and passes the open
+descriptor as `--data /proc/self/fd/N`; `image_fopen` in `src/util.c` reads
+through that descriptor (a `dup`, unbuffered) instead of reopening the path,
+since a reopen on shared storage would recheck the file's permissions.  Files
+that a provider hands over as a pipe (some cloud apps) are refused with a hint
+to copy the image to the phone first.  If the image is moved or deleted later,
+the game returns to this screen.  Choosing an image offers to delete an
+earlier imported copy; importing a folder replaces a chosen image.
+
+### A folder (copied)
+
+1. Choose **Wybierz folder z danymi** and select the folder that contains
    `FRM/`, `WAV/`, `AVI/` and `MIDI/` (it may also be a parent folder that
    contains `abc/`).
 2. The app validates the selection and shows counts/size.

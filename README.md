@@ -123,8 +123,9 @@ the game log its decisions.
 ### Android
 
 The Android app contains **no original game data**.  On first launch it asks
-for the extracted `abc/` folder, copies it into app-private storage, and then
-runs the same native engine.  The `addon/` tree (project-made files only) is
+for a CD image of your disc (`.iso`, `.mdf`, `.bin`), which the engine reads in
+place with no copy, or for the extracted `abc/` folder, which it copies into
+app-private storage; then it runs the same native engine.  The `addon/` tree (project-made files only) is
 embedded in the APK and installed automatically; there is no separate add-on
 folder picker.
 

@@ -12,6 +12,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -121,10 +124,60 @@ static struct {
     DiscImage *disc;
 } images[MAX_IMAGES];
 
-static bool is_regular_file(const char *path)
+/* The descriptor number of a "/proc/self/fd/N" path, or -1. */
+static int fd_path(const char *path)
+{
+#ifndef _WIN32
+    static const char prefix[] = "/proc/self/fd/";
+    if (path && strncmp(path, prefix, sizeof(prefix) - 1) == 0) {
+        const char *p = path + sizeof(prefix) - 1;
+        char *end = NULL;
+        long n = strtol(p, &end, 10);
+        if (end != p && *end == 0 && n >= 0 && n < 1000000)
+            return (int)n;
+    }
+#else
+    (void)path;
+#endif
+    return -1;
+}
+
+FILE *image_fopen(const char *path)
+{
+#ifndef _WIN32
+    int fd = fd_path(path);
+    if (fd >= 0) {
+        int copy = dup(fd);
+        FILE *f = copy >= 0 ? fdopen(copy, "rb") : NULL;
+        if (!f) {
+            if (copy >= 0)
+                close(copy);
+            return NULL;
+        }
+        /* dup() shares the file position with every other copy, so no
+           stream may trust a buffer across seeks: read unbuffered (each
+           read already seeks to its sector first). */
+        setvbuf(f, NULL, _IONBF, 0);
+        return f;
+    }
+#endif
+    return fopen(path, "rb");
+}
+
+bool image_is_regular(const char *path)
 {
     struct stat st;
+#ifndef _WIN32
+    int fd = fd_path(path);
+    if (fd >= 0)
+        return fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+#endif
     return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static bool is_regular_file(const char *path)
+{
+    return image_is_regular(path);
 }
 
 static DiscImage *image_get(const char *image_path)

@@ -67,7 +67,22 @@ if [ -n "${IMAGE:-}" ]; then
         --script "$TMP/imgclip.txt" > "$TMP/imgclip.log" 2>&1
     grep -q "scene=3016 .*video=1" "$TMP/imgclip.log"
     grep -q "music track: .*|/MIDI/" "$TMP/imgclip.log"
-    echo "   CD image: self-test ok; scenes identical to the folder; clip and music play"
+    # Android passes the picked image as an open descriptor (/proc/self/fd/N):
+    # same pictures; an empty file or a pipe is refused, not misread.
+    SDL_VIDEODRIVER=dummy "$BIN" --data /proc/self/fd/9 --mute --shot 3046 \
+        --out "$TMP/fd-3046.png" > /dev/null 2>&1 9< "$IMAGE"
+    cmp -s "$TMP/dir-3046.png" "$TMP/fd-3046.png"
+    if SDL_VIDEODRIVER=dummy "$BIN" --data /proc/self/fd/9 --mute --shot 3046 \
+            --out "$TMP/fd-bad.png" > /dev/null 2>&1 9< /dev/null; then
+        echo "an empty descriptor was accepted as the disc" >&2
+        exit 1
+    fi
+    if printf 'x' | SDL_VIDEODRIVER=dummy "$BIN" --data /proc/self/fd/0 --mute --shot 3046 \
+            --out "$TMP/fd-bad.png" > /dev/null 2>&1; then
+        echo "a pipe was accepted as the disc" >&2
+        exit 1
+    fi
+    echo "   CD image: self-test ok; scenes identical to the folder; clip and music play; also as an open descriptor"
 else
     echo "   (set IMAGE=/path/to/disc.mdf|.iso to test reading the CD image)"
 fi

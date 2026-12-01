@@ -233,7 +233,7 @@ static bool detect(DiscImage *d)
 
 DiscImage *disc_open(const char *path, char *err, size_t errlen)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = image_fopen(path);
     if (!f) {
         fail(err, errlen, "cannot open %s", path);
         return NULL;
@@ -361,7 +361,7 @@ bool disc_list(const DiscImage *d, const char *path, DiscListFn fn, void *ctx)
 bool disc_probe(const char *path)
 {
     DiscImage *d = xcalloc(1, sizeof(*d));
-    d->f = fopen(path, "rb");
+    d->f = image_fopen(path);
     bool ok = d->f && detect(d);
     disc_close(d);
     return ok;

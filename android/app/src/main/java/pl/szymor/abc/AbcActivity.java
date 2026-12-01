@@ -42,8 +42,11 @@ public class AbcActivity extends SDLActivity {
         String start = getIntent().getStringExtra("start");
         if (start == null || start.isEmpty())
             start = "100";
+        String data = ContentStore.dataRoot(this);
+        if (data == null)
+            data = ContentStore.abcDir(this).getAbsolutePath();
         return new String[]{
-                "--data", ContentStore.dataRoot(this),
+                "--data", data,
                 "--addon", addon,
                 "--start", start
         };
@@ -55,6 +58,8 @@ public class AbcActivity extends SDLActivity {
         ContentStore.ensureBundledAddon(this);
         super.onCreate(savedInstanceState);
         if (!ContentStore.hasContent(this)) {
+            if (ContentStore.imageUri(this) != null)
+                Toast.makeText(this, R.string.setup_image_lost, Toast.LENGTH_LONG).show();
             startActivity(new Intent(this, SetupActivity.class));
             finish();
             return;

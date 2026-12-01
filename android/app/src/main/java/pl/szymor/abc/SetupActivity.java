@@ -3,10 +3,13 @@ package pl.szymor.abc;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
 import android.os.StatFs;
 import android.view.Gravity;
 import android.view.View;
@@ -35,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class SetupActivity extends Activity {
     private static final int REQ_DATA = 1001;
+    private static final int REQ_IMAGE = 1002;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private volatile AtomicBoolean cancel = new AtomicBoolean(false);
@@ -45,6 +49,7 @@ public class SetupActivity extends Activity {
     private TextView status;
     private ProgressBar progress;
     private Button pickData;
+    private Button pickImage;
     private Button importButton;
     private Button playButton;
 
@@ -113,6 +118,10 @@ public class SetupActivity extends Activity {
 
         playButton = button(R.string.setup_play, v -> startGame());
         root.addView(playButton, buttonParams());
+
+        // A CD image is read in place (no copy); a folder is imported.
+        pickImage = button(R.string.setup_pick_image, v -> pickImageFile());
+        root.addView(pickImage, buttonParams());
 
         pickData = button(R.string.setup_pick_data, v -> pickFolder(REQ_DATA));
         root.addView(pickData, buttonParams());
@@ -206,6 +215,81 @@ public class SetupActivity extends Activity {
         }
     }
 
+    private void pickImageFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");   // .mdf and .bin have no registered MIME type
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQ_IMAGE);
+        } catch (Exception e) {
+            toast("Brak wyboru plików na tym urządzeniu.");
+        }
+    }
+
+    /** Check the picked image off the UI thread, then use it. */
+    private void useImage(Uri uri) {
+        setBusy(true);
+        status.setText(R.string.setup_checking_image);
+        executor.execute(() -> {
+            String error;
+            String name = displayName(uri);
+            try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r")) {
+                error = pfd == null ? "Nie można otworzyć pliku."
+                        : DiscImageProbe.check(pfd.getFileDescriptor());
+            } catch (Exception e) {
+                error = "Nie można otworzyć pliku: " + e.getMessage();
+            }
+            final String problem = error;
+            runOnUiThread(() -> {
+                setBusy(false);
+                if (problem != null) {
+                    status.setText(problem);
+                    toast(problem);
+                    try {
+                        getContentResolver().releasePersistableUriPermission(uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } catch (Exception ignored) {
+                    }
+                    return;
+                }
+                ContentStore.saveImage(this, uri, name);
+                plan = null;
+                status.setText(R.string.setup_image_ready);
+                refreshUi();
+                if (ContentStore.hasImportedFolder(this))
+                    offerRemoveCopy();
+            });
+        });
+    }
+
+    /** The imported copy is no longer needed once the image is read in place. */
+    private void offerRemoveCopy() {
+        long bytes = ContentStore.treeSize(ContentStore.abcDir(this));
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.setup_remove_copy_title)
+                .setMessage(getString(R.string.setup_remove_copy_text,
+                        String.format(Locale.ROOT, "%.0f MB", bytes / (1024.0 * 1024.0))))
+                .setNegativeButton(R.string.setup_keep, null)
+                .setPositiveButton(R.string.setup_remove_copy, (d, w) -> {
+                    ContentStore.deleteRecursive(ContentStore.abcDir(this));
+                    refreshUi();
+                })
+                .show();
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0))
+                return c.getString(0);
+        } catch (Exception ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        return last != null ? last : "?";
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -219,6 +303,10 @@ public class SetupActivity extends Activity {
         } catch (Exception ignored) {
         }
 
+        if (requestCode == REQ_IMAGE) {
+            useImage(uri);
+            return;
+        }
         if (requestCode == REQ_DATA) {
             ContentImporter.Plan inspected = ContentImporter.inspect(this, uri);
             if (!inspected.hasAbc()) {
@@ -257,6 +345,7 @@ public class SetupActivity extends Activity {
         importButton.setEnabled(plan != null && plan.hasAbc());
         playButton.setEnabled(has);
         pickData.setEnabled(true);
+        pickImage.setEnabled(true);
         importButton.setVisibility(has && plan == null ? View.GONE : View.VISIBLE);
         playButton.setVisibility(has ? View.VISIBLE : View.GONE);
         progress.setVisibility(View.GONE);
@@ -301,6 +390,8 @@ public class SetupActivity extends Activity {
                 setBusy(false);
                 progress.setVisibility(View.GONE);
                 if (result.ok) {
+                    // The imported folder replaces a previously chosen image.
+                    ContentStore.clearImage(this);
                     status.setText(result.message);
                     plan = null;
                     refreshUi();
@@ -315,6 +406,7 @@ public class SetupActivity extends Activity {
 
     private void setBusy(boolean busy) {
         pickData.setEnabled(!busy);
+        pickImage.setEnabled(!busy);
         importButton.setEnabled(!busy);
         playButton.setEnabled(!busy && ContentStore.hasContent(this));
         if (busy) {

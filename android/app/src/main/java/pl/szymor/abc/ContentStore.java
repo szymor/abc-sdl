@@ -1,8 +1,12 @@
 package pl.szymor.abc;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.UriPermission;
 import android.content.res.AssetManager;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -18,6 +22,12 @@ final class ContentStore {
     static final String KEY_IMPORTED_AT = "imported_at";
     static final String KEY_FRM_COUNT = "frm_count";
     static final String KEY_BYTES = "bytes";
+    static final String KEY_IMAGE_URI = "image_uri";
+    static final String KEY_IMAGE_NAME = "image_name";
+
+    /** The picked CD image, opened once per process (see imageFd()). */
+    private static int imageFd = -1;
+    private static String imageFdUri;
 
     private ContentStore() {}
 
@@ -52,15 +62,106 @@ final class ContentStore {
         return new File(baseDir(context), "abc.old");
     }
 
+    /**
+     * What the engine gets as --data: the picked CD image as an open
+     * descriptor ("/proc/self/fd/N", read in place by src/discimage.c; no
+     * copy), else the imported folder.  Null when the image is chosen but
+     * can no longer be opened and there is no imported folder.
+     */
     static String dataRoot(Context context) {
-        return abcDir(context).getAbsolutePath();
+        if (imageUri(context) != null) {
+            int fd = imageFd(context);
+            if (fd >= 0)
+                return "/proc/self/fd/" + fd;
+        }
+        return hasImportedFolder(context) ? abcDir(context).getAbsolutePath() : null;
+    }
+
+    static Uri imageUri(Context context) {
+        String s = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_IMAGE_URI, null);
+        return s == null ? null : Uri.parse(s);
+    }
+
+    static String imageName(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_IMAGE_NAME, "?");
+    }
+
+    /** The image is chosen and the app still holds read permission for it. */
+    static boolean hasImage(Context context) {
+        Uri uri = imageUri(context);
+        if (uri == null)
+            return false;
+        for (UriPermission p : context.getContentResolver().getPersistedUriPermissions())
+            if (p.isReadPermission() && p.getUri().equals(uri))
+                return true;
+        return false;
+    }
+
+    static void saveImage(Context context, Uri uri, String name) {
+        Uri old = imageUri(context);
+        if (old != null && !old.equals(uri))
+            releasePermission(context, old);
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_IMAGE_URI, uri.toString())
+                .putString(KEY_IMAGE_NAME, name)
+                .apply();
+    }
+
+    static void clearImage(Context context) {
+        Uri old = imageUri(context);
+        if (old != null)
+            releasePermission(context, old);
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(KEY_IMAGE_URI).remove(KEY_IMAGE_NAME).apply();
+    }
+
+    private static void releasePermission(Context context, Uri uri) {
+        try {
+            context.getContentResolver().releasePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Open the chosen image read-only and keep the descriptor for the life
+     * of the process: the native engine reads through it (src/util.c
+     * image_fopen).  -1 if it cannot be opened or no longer holds the game.
+     */
+    static synchronized int imageFd(Context context) {
+        Uri uri = imageUri(context);
+        if (uri == null)
+            return -1;
+        if (imageFd >= 0 && uri.toString().equals(imageFdUri))
+            return imageFd;
+        try {
+            ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(uri, "r");
+            if (pfd == null)
+                return -1;
+            if (DiscImageProbe.check(pfd.getFileDescriptor()) != null) {
+                pfd.close();
+                return -1;
+            }
+            imageFd = pfd.detachFd();
+            imageFdUri = uri.toString();
+            return imageFd;
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     static String addonRoot(Context context) {
         return addonDir(context).getAbsolutePath();
     }
 
+    /** Game data is available: a usable picked image or an imported folder. */
     static boolean hasContent(Context context) {
+        return (hasImage(context) && imageFd(context) >= 0) || hasImportedFolder(context);
+    }
+
+    static boolean hasImportedFolder(Context context) {
         File frm = new File(abcDir(context), "FRM");
         File[] files = frm.listFiles();
         if (files == null || files.length == 0) {
@@ -130,6 +231,8 @@ final class ContentStore {
     }
 
     static String describe(Context context) {
+        if (hasImage(context) && imageFd(context) >= 0)
+            return "Obraz płyty: " + imageName(context) + " (czytany bezpośrednio, bez kopiowania)";
         int frm = countFrm(context);
         long bytes = treeSize(abcDir(context)) + treeSize(addonDir(context));
         return "FRM: " + frm + " • " + String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
@@ -195,6 +298,7 @@ final class ContentStore {
     }
 
     static void removeContent(Context context) {
+        clearImage(context);
         deleteRecursive(abcDir(context));
         deleteRecursive(addonDir(context));
         File internal = context.getFilesDir();

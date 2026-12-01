@@ -3,8 +3,8 @@
     <string name="app_name">Moje Pierwsze ABC</string>
 
     <string name="setup_title">Moje Pierwsze ABC</string>
-    <string name="setup_intro">Ta aplikacja nie zawiera danych gry. Wybierz folder wyodrębniony z własnej płyty CD (folder „abc” z katalogami FRM, WAV, AVI i MIDI). Dodatek (zdjęcie igloo do słowa IGLO) jest dołączony do aplikacji.</string>
-    <string name="setup_pick_data">Wybierz folder danych</string>
+    <string name="setup_intro">Ta aplikacja nie zawiera danych gry. Wybierz obraz własnej płyty CD (plik .iso, .mdf lub .bin; czytany bezpośrednio, bez kopiowania) albo folder wyodrębniony z płyty (folder „abc” z katalogami FRM, WAV, AVI i MIDI; zostanie skopiowany). Dodatek (zdjęcie igloo do słowa IGLO) jest dołączony do aplikacji.</string>
+    <string name="setup_pick_data">Wybierz folder z danymi (zostanie skopiowany)</string>
     <string name="setup_import">Importuj</string>
     <string name="setup_play">Graj</string>
     <string name="setup_change">Zmień dane</string>
@@ -17,7 +17,15 @@
     <string name="setup_import_failed">Nie udało się zaimportować danych.</string>
     <string name="setup_space_warning">Za mało miejsca. Potrzeba około 650 MB wolnego miejsca.</string>
     <string name="setup_help_title">Jak przygotować dane?</string>
-    <string name="setup_help_text">Na komputerze wyodrębnij płytę CD narzędziem tools/extract_mdf.sh. Skopiuj folder „abc” na telefon, a następnie wskaż go tutaj. Folder powinien zawierać podkatalogi FRM, WAV, AVI i MIDI. Dodatki są dołączone do aplikacji i instalowane automatycznie.</string>
+    <string name="setup_help_text">Najprościej: skopiuj obraz płyty (np. ABC.mdf albo .iso) do pamięci telefonu i wskaż go przyciskiem „Wybierz obraz płyty”. Obraz z usługi w chmurze może nie dać się czytać bezpośrednio; wtedy skopiuj go do pamięci telefonu. Można też wyodrębnić płytę na komputerze (tools/extract_mdf.sh), skopiować folder „abc” na telefon i zaimportować go; folder powinien zawierać podkatalogi FRM, WAV, AVI i MIDI. Dodatki są dołączone do aplikacji i instalowane automatycznie.</string>
+    <string name="setup_pick_image">Wybierz obraz płyty (.iso, .mdf, .bin)</string>
+    <string name="setup_checking_image">Sprawdzanie obrazu płyty…</string>
+    <string name="setup_image_ready">Obraz płyty jest gotowy. Gra czyta go bezpośrednio.</string>
+    <string name="setup_image_lost">Nie można otworzyć wybranego obrazu płyty (przeniesiony albo usunięty?). Wybierz go ponownie.</string>
+    <string name="setup_remove_copy_title">Usunąć skopiowane dane?</string>
+    <string name="setup_remove_copy_text">Gra będzie czytać obraz płyty. Wcześniej zaimportowana kopia (%1$s) nie jest już potrzebna.</string>
+    <string name="setup_remove_copy">Usuń kopię</string>
+    <string name="setup_keep">Zostaw</string>
     <string name="setup_licenses">Licencje i prawa autorskie</string>
     <string name="setup_licenses_missing">Brak pliku z licencjami w tej kompilacji.</string>
     <string name="setup_manage_title">Dane gry</string>

@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 void log_info(const char *fmt, ...);
 void log_warn(const char *fmt, ...);
@@ -15,6 +16,14 @@ void *xrealloc(void *p, size_t n);
 char *xstrdup(const char *s);
 
 unsigned char *read_file(const char *path, size_t *len_out);
+
+/* Open a CD image for reading.  "/proc/self/fd/N" names a descriptor the
+   host already opened (Android passes the image the user picked this way):
+   it is used directly, not reopened by path, since a reopen rechecks the
+   underlying file's permissions.  Anything else is fopen(path, "rb"). */
+FILE *image_fopen(const char *path);
+/* True if `path` (or the descriptor it names, as above) is a regular file. */
+bool image_is_regular(const char *path);
 int write_file(const char *path, const void *data, size_t len);
 
 bool str_ieq(const char *a, const char *b);
