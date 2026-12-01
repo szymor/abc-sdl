@@ -1,6 +1,5 @@
 #include "touch.h"
 
-#include <math.h>
 #include <stdlib.h>
 
 #include "clock.h"
@@ -122,7 +121,7 @@ void touch_up(TouchInput *t, Scene *s)
         return;
     case TOUCH_MAZE:
         scene_mouse_up(s, lx, ly);
-        return;   /* the pointer stays: the letter keeps heading there */
+        return;
     case TOUCH_TAP:
         break;
     }
@@ -152,21 +151,4 @@ void touch_update(TouchInput *t, Scene *s)
         if (s->mouse_x == t->hold_x && s->mouse_y == t->hold_y)
             set_pointer(s, -1, -1);
     }
-}
-
-void touch_render(const TouchInput *t, Scene *s)
-{
-    if (t->scene != s || s->module != 14 || !s->no_hover || s->mouse_x < 0)
-        return;
-    SDL_Renderer *r = s->renderer;
-    SDL_FPoint ring[33];
-    for (int i = 0; i <= 32; i++) {
-        float a = (float)i * 6.2831853f / 32.0f;
-        ring[i] = (SDL_FPoint){(float)s->mouse_x + 13.0f * cosf(a), (float)s->mouse_y + 13.0f * sinf(a)};
-    }
-    SDL_SetRenderDrawColor(r, 255, 255, 255, 255);
-    SDL_RenderLines(r, ring, 33);
-    SDL_SetRenderDrawColor(r, 255, 230, 60, 255);
-    SDL_FRect dot = {(float)s->mouse_x - 3, (float)s->mouse_y - 3, 6, 6};
-    SDL_RenderFillRect(r, &dot);
 }

@@ -1095,7 +1095,6 @@ int main(int argc, char **argv)
         /* Custom cursors go into the picture after the export above, so
            saved pictures and screenshots never contain the cursor. */
         scene_render_cursor(scene);
-        touch_render(&touch, scene);
 
         /* Present with aspect-preserving letterbox. */
         SDL_SetRenderTarget(renderer, NULL);

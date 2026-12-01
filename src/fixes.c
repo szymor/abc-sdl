@@ -22,35 +22,20 @@ static const FixInfo kFixes[FIX_COUNT] = {
     [FIX_REUSED_CLIPS] = {"reused-clips", FIX_BASIS_DATA,
                           "words 6 and 135 do not play the ladybird 9_2.AVI as their photo"},
     [FIX_DUPLICATE_TAKE] = {"duplicate-take", FIX_BASIS_DATA,
-                            "JAMNIK names one take twice: load the K/M sibling as the other"},
-    [FIX_VOICE_ALTERNATION] = {"voice-alternation", FIX_BASIS_UNVERIFIED,
-                               "word title/object clicks alternate the K and M recordings"},
-    [FIX_ENTRY_AUDIO] = {"entry-audio", FIX_BASIS_UNVERIFIED,
-                         "a word arrow's recording is not cut by the scene change (letter objects keep theirs in the original too)"},
+                            "JAMNIK names one take twice, some words only one: load the K/M sibling as the other"},
+    [FIX_ENTRY_AUDIO] = {"entry-audio", FIX_BASIS_TRACED,
+                         "a word arrow's recording is not cut by the scene change (the original's TWavePlayer stops it when the form is freed, 1010:2435)"},
     [FIX_TV_RELEASE] = {"tv-release", FIX_BASIS_OBSERVED,
                         "TV media button released when its clip ends (the original keeps it pressed)"},
-    [FIX_ONE_VOICE] = {"one-voice", FIX_BASIS_UNVERIFIED,
-                       "one spoken cue at a time; pencil hover cue after 250 ms"},
     [FIX_RESET_RULES] = {"reset-rules", FIX_BASIS_UNVERIFIED,
                          "kReset speaks the rules cue instead of its own hover phrase"},
-    [FIX_PUZZLE_FEEDBACK] = {"puzzle-feedback", FIX_BASIS_UNVERIFIED,
-                             "puzzle: placement click per piece, congratulation only at the end"},
     [FIX_SOK] = {"sok", FIX_BASIS_UNVERIFIED, "SOK: only the three juice fruits count"},
     [FIX_FOKA] = {"foka", FIX_BASIS_UNVERIFIED, "FOKA: only the two letter-ball seals count"},
     [FIX_OWOCE] = {"owoce", FIX_BASIS_UNVERIFIED, "OWOCE: each fruit says its own sample"},
-    [FIX_SZCZEGOLY] = {"szczegoly", FIX_BASIS_UNVERIFIED,
-                       "spot the difference: ellipse hit test and success cues"},
-    [FIX_ZG1_CUE] = {"zg1-cue", FIX_BASIS_UNVERIFIED, "Zgadywanka 1: cue per hotspot"},
-    [FIX_ZG3_LEFT_FIRST] = {"zg3-left-first", FIX_BASIS_UNVERIFIED,
-                            "Zgadywanka 3: the left target is chosen first", true},
-    [FIX_ZG_CUE_TIMING] = {"zg-cue-timing", FIX_BASIS_UNVERIFIED,
-                           "Zgadywanka 2-4: short cue per success, long message only at the end"},
+    [FIX_SZCZEGOLY] = {"szczegoly", FIX_BASIS_TRACED,
+                       "spot the difference: hit test the ellipse (the original the whole rectangle)"},
     [FIX_COLOUR_EDGES] = {"colour-edges", FIX_BASIS_UNVERIFIED,
                           "colouring also recolours the anti-aliased halo of lines"},
-    [FIX_MAZE_GOALS] = {"maze-goals", FIX_BASIS_UNVERIFIED,
-                        "maze goal pictures are destinations, not buttons"},
-    [FIX_NO_AUTO_RETURN] = {"no-auto-return", FIX_BASIS_UNVERIFIED,
-                            "a finished activity stays on screen instead of returning"},
 };
 
 static bool state[FIX_COUNT];
@@ -136,7 +121,7 @@ FixBasis fix_basis(FixId id)
 
 void fixes_list(void)
 {
-    static const char *basis[] = {"data", "observed", "unverified"};
+    static const char *basis[] = {"data", "traced", "observed", "unverified"};
     init();
     for (int i = 0; i < FIX_COUNT; i++)
         printf("%-18s %-3s  off-state: %-10s  %s%s\n", kFixes[i].name, state[i] ? "on" : "off",

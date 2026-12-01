@@ -310,7 +310,6 @@ static void flood_fill(Scene *s, int sx, int sy, SDL_Rect *area)
     s->paint_dirty = true;
 }
 
-static void maze_pick_start(Comp *maze, int *sx, int *sy);
 static const char *media_file(Scene *s, const char *comp_name);
 
 static void reset_game(Scene *s)
@@ -604,8 +603,8 @@ void modules_setup(Scene *s, const char *data_root)
             Comp *c = &s->comps[i];
             if (c->cls != CC_LABIRYNT)
                 continue;
-            int sx, sy;
-            maze_pick_start(c, &sx, &sy);
+            int sx = (int)dfm_int(c->src, "POldX", c->entry_x);
+            int sy = (int)dfm_int(c->src, "POldY", c->entry_y);
             c->entry_x = sx;
             c->entry_y = sy;
             scene_set_player(s, s->origin_x + c->left + sx,
@@ -753,13 +752,9 @@ static bool puzzle_place(Scene *s, int piece_idx, Comp *slot)
     piece->placed = true;
     piece->hover_lock = true;
     s->found_count++;
-    /* Short placement click per piece; the long congratulation cue is only
-       played when the whole puzzle is complete (see scene_complete). */
-    /* Port fix FIX_PUZZLE_FEEDBACK; off, the counter recording
-       (_WaveLicznik) plays for every placed piece (unverified). */
-    if (!fix_on(FIX_PUZZLE_FEEDBACK))
-        play_count(s);
-    else if (s->wav_select)
+    /* pClick: TSprawdzanie.Decrement (1010:1c03) speaks _WaveLicznik only
+       at zero; otherwise WaveOK plays. */
+    if (s->wav_select)
         audio_play(s->wav_select, 0.8f);
     if (s->found_count >= s->target_count)
         scene_complete(s, 1800);
@@ -939,8 +934,8 @@ static bool szczegoly_click(Scene *s, int x, int y, Comp *hit)
             s->found_count++;
             if (s->found_count >= s->target_count)
                 scene_complete(s, 1800);
-            else if (!fix_on(FIX_SZCZEGOLY))
-                play_count(s);   /* fix off: the counter cue each time (unverified) */
+            /* x1Abnormal (1008:0889): `wave`, then the counter, which speaks
+               _WaveLicznikAlarm at _LicznikAlarm and _WaveLicznik at zero. */
             else if (s->found_count == s->target_count - 1)
                 play_szczegoly_penultimate(s);
             else
@@ -964,11 +959,9 @@ static bool zg1_click(Scene *s, int x, int y, Comp *hit)
         int oi = comp_num(hit, 'o');
         int zi = comp_num(hit, 'z');
         if (oi > 0) {
-            /* Port fix FIX_ZG1_CUE: o1 carries the correct-choice cue
-               (WAV/1d.WAV); waveK in this scene is an empty player, so the
-               fix plays the hotspot's own sound.  Off: silent (unverified). */
-            if (fix_on(FIX_ZG1_CUE))
-                comp_play_click(s, hit);
+            /* The hotspot's own _WaveClickFile (o1: WAV/1d.WAV), played by
+               THotSpot.Click (_WaveAutoClick, 1018:1deb). */
+            comp_play_click(s, hit);
             Comp *anim = scene_find(s, "AnimOK");
             if (anim)
                 comp_anim_start(s, anim, true);
@@ -979,8 +972,7 @@ static bool zg1_click(Scene *s, int x, int y, Comp *hit)
         if (zi > 0) {
             /* Speak the wrongly chosen item's explanation, with the short
                wrong-answer buzz mixed on top (buzz is SFX, not speech). */
-            if (fix_on(FIX_ZG1_CUE))
-                comp_play_click(s, hit);
+            comp_play_click(s, hit);
             Comp *anim = scene_find(s, "AnimZle");
             if (anim)
                 comp_anim_start(s, anim, true);
@@ -1097,64 +1089,37 @@ static bool zg3_click(Scene *s, int x, int y, Comp *hit)
     int zi = hit ? comp_num(hit, 'z') : 0;
     int n = oi > 0 ? oi : zi;
 
-    if (s->selected_idx < 0) {
-        if (n <= 0)
-            return hit != NULL;
-        if (hit->found) {
-            if (getenv("ABC_DEBUG"))
-                fprintf(stderr, "zg3 already matched: %s\n", hit->name);
-            return true;
-        }
-        /* The task order is fixed: a right object cannot start a selection. */
-        if (zi > 0) {
-            if (getenv("ABC_DEBUG"))
-                fprintf(stderr, "zg3 right-first ignored: %s\n", hit->name);
-            return true;
-        }
+    /* TfZgadyw3 (ABC.EXE): oClick (1000:3054) on a left object that is not
+       yet paired deselects the previous one, selects it (abnormal) and
+       plays `wave`; zClick (1000:30cd) pairs a right object only when its
+       partner is the selected one.  Every other click (a paired object, a
+       right object without its partner selected, the background via
+       tloClick 1000:31b5) plays WaveZle and keeps the selection. */
+    if (n <= 0 || hit->found) {
+        if (hit)
+            play_bad(s);
+        return hit != NULL;
+    }
+    if (oi > 0) {
+        zg3_clear_selection(s);
         s->selected_idx = n;
         s->selected_group = 1;
         hit->selected = true;
         comp_set_state(s, hit, ST_ABNORMAL); /* red selection outline */
         click_visual(s, hit);
+        Comp *w = scene_find(s, "wave");
+        if (w && w->wav_normal)
+            audio_play(w->wav_normal, 1.0f);
         return true;
     }
-
     int sel = s->selected_idx;
-    if (n <= 0) {
-        /* Clicking off the objects cancels the pending left selection. */
-        zg3_clear_selection(s);
+    if (sel < 0 || n != sel) {
         play_bad(s);
         return true;
     }
-    if (hit->found) {
-        /* A completed pair cannot be matched again. */
-        zg3_clear_selection(s);
-        return true;
-    }
-    if (oi > 0) {
-        if (n == sel) {
-            /* Second click on the selected left target deselects it. */
-            zg3_clear_selection(s);
-            return true;
-        }
-        /* Choosing another left target replaces the pending selection. */
-        zg3_clear_selection(s);
-        s->selected_idx = n;
-        s->selected_group = 1;
-        hit->selected = true;
-        comp_set_state(s, hit, ST_ABNORMAL);
-        click_visual(s, hit);
-        return true;
-    }
-
     /* Right-side click: only the matching, unfinished pair is valid. */
     Comp *o = find_num(s, 'o', sel);
     Comp *z = find_num(s, 'z', sel);
-    if (n != sel) {
-        zg3_clear_selection(s);
-        play_bad(s);
-        return true;
-    }
     if (o) {
         o->state = ST_SPECIAL;
         o->hover_lock = true;
@@ -1175,10 +1140,8 @@ static bool zg3_click(Scene *s, int x, int y, Comp *hit)
     s->found_count++;
     if (s->found_count >= s->target_count)
         scene_complete(s, 1800);
-    else if (fix_on(FIX_ZG_CUE_TIMING))
-        play_zg_success(s);
     else
-        play_count(s);   /* fix off: the counter recording per pair (unverified) */
+        play_zg_success(s);   /* zClick (1000:30cd): waveOK, the counter speaks only at 0 */
     return true;
 }
 
@@ -1220,10 +1183,8 @@ static bool zg4_click(Scene *s, int x, int y, Comp *hit)
             if (!s->no_completion && s->target_count > 0 &&
                 s->found_count >= s->target_count)
                 scene_complete(s, 1800);
-            else if (!item_voice && fix_on(FIX_ZG_CUE_TIMING))
-                play_zg_success(s);
             else if (!item_voice)
-                play_count(s);   /* fix off: the counter recording (unverified) */
+                play_zg_success(s);   /* waveOK unless the counter spoke (1000:2da3) */
             return true;
         }
     }
@@ -1247,147 +1208,80 @@ static bool maze_free(Scene *s, Comp *maze, int x, int y)
     return maze->collision[ly * maze->col_w + lx] != 0;
 }
 
-static bool maze_cell_free(Comp *maze, int x, int y)
+static Comp *maze_comp(Scene *s)
 {
-    if (!maze->collision)
-        return true;
-    if (x < 0 || y < 0 || x >= maze->col_w || y >= maze->col_h)
-        return false;
-    return maze->collision[y * maze->col_w + x] != 0;
-}
-
-static bool maze_cell_clear(Comp *maze, int x, int y)
-{
-    return maze_cell_free(maze, x, y) && maze_cell_free(maze, x + 2, y) &&
-           maze_cell_free(maze, x - 2, y) && maze_cell_free(maze, x, y + 2) &&
-           maze_cell_free(maze, x, y - 2);
-}
-
-/* Find a free starting cell near the scene's declared entrance. */
-static void maze_pick_start(Comp *maze, int *sx, int *sy)
-{
-    if (!maze->collision) {
-        *sx = maze->entry_x;
-        *sy = maze->entry_y;
-        return;
-    }
-    int ex = maze->entry_x, ey = maze->entry_y;
-    if (maze_cell_free(maze, ex, ey)) {
-        *sx = ex;
-        *sy = ey;
-        return;
-    }
-    for (int r = 0; r < 80; r++) {
-        for (int dy = -r; dy <= r; dy++) {
-            for (int dx = -r; dx <= r; dx++) {
-                if (abs(dx) + abs(dy) != r)
-                    continue;
-                int x = ex + dx, y = ey + dy;
-                if (maze_cell_clear(maze, x, y)) {
-                    *sx = x;
-                    *sy = y;
-                    return;
-                }
-            }
-        }
-    }
-    *sx = ex;
-    *sy = ey;
-}
-
-static bool maze_clear(Scene *s, Comp *maze, int x, int y)
-{
-    return maze_free(s, maze, x, y) && maze_free(s, maze, x + 2, y) &&
-           maze_free(s, maze, x - 2, y) && maze_free(s, maze, x, y + 2) &&
-           maze_free(s, maze, x, y - 2);
-}
-
-static void maze_wrong(Scene *s, Comp *maze, bool second)
-{
-    if (second ? s->maze_bad2 : s->maze_bad1)
-        audio_play(second ? s->maze_bad2 : s->maze_bad1, 1.0f);
-    else
-        play_bad(s);
-    scene_set_player(s, s->origin_x + maze->left + maze->entry_x,
-                     s->origin_y + maze->top + maze->entry_y);
-    scene_toast(s, "SPROBUJ INNA DROGE", 1600);
+    for (int i = 0; i < s->ncomps; i++)
+        if (s->comps[i].cls == CC_LABIRYNT)
+            return &s->comps[i];
+    return NULL;
 }
 
 static void maze_update(Scene *s, float dt)
 {
-    Comp *maze = NULL;
-    for (int i = 0; i < s->ncomps; i++)
-        if (s->comps[i].cls == CC_LABIRYNT) {
-            maze = &s->comps[i];
-            break;
-        }
-    if (!maze || !s->player_init || s->complete)
-        return;
-    int tx = s->mouse_x, ty = s->mouse_y;
-    int mx0 = s->origin_x + maze->left, my0 = s->origin_y + maze->top;
-    bool pointer_in_maze = tx >= mx0 && ty >= my0 &&
-                           tx < mx0 + maze->col_w && ty < my0 + maze->col_h;
-    if (!pointer_in_maze) {
-        /* Still allow reaching an exit right at the boundary. */
-        Comp *good = scene_find(s, "WyjDobre");
-        if (good && in_rect(s, good, s->player_x, s->player_y))
-            scene_complete(s, 1800);
-        return;
-    }
-    int dx = tx - s->player_x, dy = ty - s->player_y;
-    float len = sqrtf((float)(dx * dx + dy * dy));
-    if (len < 3.0f)
-        return;
-    float speed = (float)maze->max_speed * 12.0f * dt;
-    if (speed < 1.0f) speed = 1.0f;
-    if (speed > len) speed = len;
-    int steps = (int)speed;
-    if (steps < 1)
-        steps = 1;
-    bool moved = false;
-    for (int i = 0; i < steps; i++) {
-        int sxn = (tx > s->player_x) - (tx < s->player_x);
-        int syn = (ty > s->player_y) - (ty < s->player_y);
-        if (!sxn && !syn)
-            break;
-        if (maze_clear(s, maze, s->player_x + sxn, s->player_y + syn)) {
-            s->player_x += sxn;
-            s->player_y += syn;
-            moved = true;
-        } else if (sxn && maze_clear(s, maze, s->player_x + sxn, s->player_y)) {
-            s->player_x += sxn;
-            moved = true;
-        } else if (syn && maze_clear(s, maze, s->player_x, s->player_y + syn)) {
-            s->player_y += syn;
-            moved = true;
-        } else {
-            break;
-        }
-    }
-    if (getenv("ABC_DEBUG")) {
-        static int dbg;
-        if (++dbg % 60 == 0)
-            fprintf(stderr, "maze player %d,%d target %d,%d moved=%d\n",
-                    s->player_x, s->player_y, tx, ty, (int)moved);
-    }
-    if (s->player_x < mx0 + 4) s->player_x = mx0 + 4;
-    if (s->player_x > mx0 + maze->col_w - 5) s->player_x = mx0 + maze->col_w - 5;
-    if (s->player_y < my0 + 4) s->player_y = my0 + 4;
-    if (s->player_y > my0 + maze->col_h - 5) s->player_y = my0 + maze->col_h - 5;
+    (void)s;
+    (void)dt;   /* the letter only moves with the pointer */
+}
 
+bool modules_maze_held(Scene *s)
+{
+    Comp *maze = s && s->module == 14 ? maze_comp(s) : NULL;
+    return maze && maze->state == ST_ABNORMAL;
+}
+
+/* TLabirynt (ABC.EXE 1008:02a5 MouseMove) and the maze form's exits.  The
+   letter rests at POld (component coordinates, from POldX/POldY).  A mouse
+   move on the path (_BMPMapConst) over the resting letter picks it up
+   (1008:048c: OnDrag, abnormal; the cursor becomes _KursorObiekt).  While
+   held it follows the pointer as long as the pointer stays on the path and
+   moves at most _MaxPredkosc px per move in x and y (1008:0347); otherwise it
+   is dropped where it last was (1008:0416).  Reaching the good exit while
+   holding it drops and hides it and shows `element` (WyjDobreAbnormal
+   1000:3e82); a wrong exit drops it and turns that exit abnormal
+   (WyjZle1MouseMove 1000:3ed3).  Nothing moves on its own. */
+static void maze_pointer_moved(Scene *s)
+{
+    Comp *maze = maze_comp(s);
+    if (!maze || !maze->visible || !s->player_init)
+        return;
+    int x = s->mouse_x, y = s->mouse_y;
+    bool held = maze->state == ST_ABNORMAL;
     Comp *good = scene_find(s, "WyjDobre");
     Comp *bad1 = scene_find(s, "WyjZle1");
     Comp *bad2 = scene_find(s, "WyjZle2");
-    if (good && in_rect(s, good, s->player_x, s->player_y)) {
-        scene_complete(s, 1800);
+    if (good && in_rect(s, good, x, y)) {
+        if (held) {
+            comp_set_state(s, maze, ST_NORMAL);
+            maze->visible = false;
+            Comp *el = scene_find(s, "element");
+            if (el)
+                comp_set_state(s, el, ST_ABNORMAL);
+            scene_complete(s, 1800);
+        }
         return;
     }
-    if (bad1 && in_rect(s, bad1, s->player_x, s->player_y)) {
-        maze_wrong(s, maze, false);
+    Comp *bad = bad1 && in_rect(s, bad1, x, y) ? bad1 : bad2 && in_rect(s, bad2, x, y) ? bad2 : NULL;
+    if (bad) {
+        if (held) {
+            comp_set_state(s, maze, ST_NORMAL);
+            comp_set_state(s, bad, ST_ABNORMAL);
+            MIX_Audio *w = bad == bad1 ? s->maze_bad1 : s->maze_bad2;
+            if (w)
+                audio_play(w, 1.0f);
+        }
         return;
     }
-    if (bad2 && in_rect(s, bad2, s->player_x, s->player_y)) {
-        maze_wrong(s, maze, true);
+    int lx = x - (s->origin_x + maze->left), ly = y - (s->origin_y + maze->top);
+    int px = s->player_x - (s->origin_x + maze->left), py = s->player_y - (s->origin_y + maze->top);
+    if (lx < 0 || ly < 0 || lx >= maze->col_w || ly >= maze->col_h)
+        return;   /* the move went to another control: the letter stays held */
+    bool on_path = maze_free(s, maze, x, y);
+    if (held) {
+        if (!on_path || abs(px - lx) > maze->max_speed || abs(py - ly) > maze->max_speed)
+            comp_set_state(s, maze, ST_NORMAL);
+        else
+            scene_set_player(s, x, y);
+    } else if (on_path && abs(lx - px) <= maze->frame_w / 2 && abs(ly - py) <= maze->frame_h / 2) {
+        comp_set_state(s, maze, ST_ABNORMAL);
     }
 }
 
@@ -1542,6 +1436,8 @@ void modules_pointer_moved(Scene *s)
 {
     if (s->module == 1)
         train_pointer_moved(s);
+    else if (s->module == 14)
+        maze_pointer_moved(s);
 }
 
 static bool train_click(Scene *s, int x, int y, Comp *hit)
@@ -1822,9 +1718,9 @@ bool modules_click(Scene *s, int x, int y, Comp *hit)
     case 13:
         return szczegoly_click(s, x, y, hit);
     case 14:
-        /* The right-hand pictures are destinations reached by moving the
-           letter, not clickable buttons.  Consume their clicks silently. */
-        if (fix_on(FIX_MAZE_GOALS) && hit && (str_ieq(hit->name, "WyjDobre") ||
+        /* The exits have no _AutoClickChange and no click wave: a click on
+           them does nothing (THotSpot.Click 1018:1deb). */
+        if (hit && (str_ieq(hit->name, "WyjDobre") ||
                     str_ieq(hit->name, "WyjZle1") ||
                     str_ieq(hit->name, "WyjZle2") ||
                     str_ieq(hit->name, "element")))

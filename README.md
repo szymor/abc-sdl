@@ -30,7 +30,7 @@ The reverse-engineering specification this port is based on lives in
 | Puzzle (Puzzle) | complete — click-to-place (drag is a port addition), index pairing, completion |
 | Assemble (Skladanka) | complete — one-click part placement into `_MapHS` slots, map-relative images, alternative designs, completion |
 | Spot the difference (Szczegoly) | complete — paired differences, highlights, completion |
-| Maze (Labirynt) | complete — 1-bpp collision map, cursor-following player, good/bad exits |
+| Maze (Labirynt) | complete — traced `TLabirynt` drag: pick the letter up by moving over it on the path, carry it slowly, good/bad exits |
 | Zgadywanka 1–4 | complete — all 35 scenes, counters and feedback |
 | Audio | WAV one-shots + spoken task cues (SDL3_mixer), looping shuffled MIDI playlists (the disc `.MID` files on an emulated OPL3 FM chip, every platform); one spoken cue at a time, while short SFX such as the wrong-answer buzz may mix over speech |
 | Video (AVI) | complete — Cinepak/MSVideo1/Indeo3 decoded by FFmpeg into the `TEkran` rect, with audio |
@@ -274,11 +274,11 @@ turns off a single one:
   object plays the target word's click WAV. That WAV is no longer stopped by
   the immediately following scene change, so the recording is actually audible
   before the next word appears.
-* **Word title/object voice alternation:** successive clicks on the title or
-  object image alternate between the K and M recordings (`Nsk`/`Nsm` and
-  `Nck`/`Ncm`). The first click keeps the original state-appropriate take;
-  later clicks switch variants. Two scenes that reference only one take
-  (`3030`, `3070`) use the sibling K/M WAV file.
+* **Word title/object voice alternation (original, `THotSpot.Click`
+  1018:1deb):** successive clicks alternate `_WaveClickFile2` and
+  `_WaveClickFile` (the K and M recordings), starting with the second. Two
+  scenes that reference only one take (`3030`, `3070`) use the sibling K/M WAV
+  file (port fix `duplicate-take`).
 * **SOK juice glass:** exactly three of the six visible items are correct.
   Correct picks replace the glass with the matching juice; wrong picks show
   the upside-down empty glass but do not count toward completion. After
@@ -294,17 +294,17 @@ turns off a single one:
   the handset patch and shows the phone patch; this is a static frame swap,
   not an animation. Object hitboxes are the component rectangles; TELEFON does
   not use bitmap mouse masks.
-* **Zgadywanka 3 selection:** the left target must be chosen first; a
-  right-side object clicked first is ignored. The left target uses its own
-  red-outline abnormal frame for selection; there is no white selection
-  rectangle. A correct pair switches that target to its paired-object special
-  frame and locks both items against another match. A wrong second click
-  clears the pending left selection.
-* **Maze interaction:** the collision bitmap is indexed in visible top-down
-  coordinates, with white as the walkable floor and black as walls, so the
-  letter follows the pointer through the actual corridors. The right-hand goal
-  pictures are destinations, not buttons; clicking them is consumed silently
-  and can never win the maze.
+* **Zgadywanka 3 selection (traced, 1000:3054/30cd):** a left object is
+  selected (its red-outline abnormal frame, `wave`); a right object pairs only
+  if its partner is the selected one, which turns both special and locks
+  them (`waveOK`, the counter). A right object without its partner selected,
+  a paired object or the background plays `WaveZle` and keeps the selection.
+* **Maze (traced, `TLabirynt` 1008:02a5):** moving the pointer over the
+  resting letter on the path picks it up (the cursor becomes the letter); it
+  follows while the pointer stays on the path and moves at most
+  `_MaxPredkosc` px per move, otherwise it drops where it was. Carrying it
+  into the good exit shows `element`; a wrong exit drops it there. The exits
+  ignore clicks.
 * **Letter-playground object hover:** `_BMPMapMouse` masks are used for hit
   testing only, not as sprite alpha. Hovering the A playground pineapple now
   draws its complete replacement patch instead of compositing the new fruit
@@ -372,13 +372,11 @@ turns off a single one:
   the centre of the palette chip, and the flood fill uses the original black
   line art as its barrier. Anti-aliased grey edge pixels are recoloured as
   well, so fills meet the ink instead of leaving a light rim.
-* **One voice at a time:** spoken cues are exclusive — starting a new speech
-  cue stops the previous speech cue. Choosing an item therefore cuts the
-  rules explanation. Non-speech effects are allowed to mix over speech: the
-  wrong-answer buzz is an SFX track, so a wrongly chosen item's spoken
-  explanation continues under the buzz. Pencil hover hints still play, but
-  only after the pointer has dwelt on the pencil for 250 ms. MIDI music runs
-  independently of speech and SFX.
+* **One voice at a time (original):** every cue goes through `sndPlaySound`
+  (`TWavePlayer`), so a new cue stops the one playing. The port lets the
+  wrong-answer buzz mix over speech. A crayon speaks its hover cue when it has
+  finished rising (`TWysunBMP` 1008:387d: `_Skok` px per 55 ms tick), not when
+  the pointer arrives. MIDI music runs independently.
 * **Video/audio:** video frames are scheduled by PTS so long clips stay in
   sync with their audio; leaving a scene or closing a video stops its sound.
   TV and credits videos pause the background MIDI playlist (including any
@@ -543,8 +541,8 @@ pictures and screenshots leave them out. The brush shows while a colouring page
 is open (it loads `PEDZEL`); other scenes use the system arrow, which stands in
 for Windows' own arrow (not on the disc). In the maze, `TLoadCursors` loads the
 word's letter cursor and `TLabirynt` names it as its object
-(`_KursorObiekt = 1`): the letter the child steers is that cursor, drawn at the
-object's position. How the original moves it is still to be traced (R3).
+(`_KursorObiekt = 1`): while the letter is carried it is the cursor; at rest
+`TLabirynt` draws its own masked `_BMP` letter.
 
 **Next milestones**
 

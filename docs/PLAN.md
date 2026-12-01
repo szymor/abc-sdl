@@ -60,16 +60,16 @@ R3 must confirm or correct them.
 
 **Port fixes (switchable, on by default; `src/fixes.c`, `abc-sdl --list-fixes`):** IGLO navigation
 and hotspot (hover art rebuilt from 3046 `rzecz`, `src/scene.c`); word-arrow audio not cut by the
-scene change; K/M voice alternation; SOK juice scoring; OWOCE per-item audio; FOKA balls; YETI arrows
-made inactive; reused clips (words 6/135) get their buttons disabled; JAMNIK's duplicated take; TV
-buttons released after playback; finished activity stays on screen (no auto-return); Zgadywanka 1
-per-hotspot cue; Zgadywanka 3 left-first selection; one voice at a time, with the 250 ms pencil
-hover delay; Reset speaks the rules cue; puzzle placement click and final-only congratulation;
-Szczegoly ellipse hit test and cues; Zgadywanka 2–4 cue timing; colouring recolours anti-aliased
-edges; maze goal pictures are not buttons. `--original` turns them all off; single ones are
+scene change; SOK juice scoring; OWOCE per-item audio; FOKA balls; YETI arrows made inactive; reused
+clips (words 6/135) get their buttons disabled; the K/M sibling take for JAMNIK and the one-take
+words; TV buttons released after playback; Reset speaks the rules cue; Szczegoly ellipse hit test;
+colouring recolours anti-aliased edges. `--original` turns them all off; single ones are
 `fix.NAME=0|1` in `settings.ini` or `fix NAME on|off` in scripts. Each records the basis of its
-off-state: data (the content anomalies), observed (TV release) or unverified (the engine without
-the fix, to confirm in R3/R8). Zgadywanka 3's left-first rule has no off-path yet and stays on.
+off-state: data (the content anomalies), traced (read in `ABC.EXE`), observed (TV release) or
+unverified. R3 (2026-12-01) found that seven former fixes are the original's own behaviour and made
+them unconditional: K/M voice alternation, no auto-return, Zgadywanka 1 per-hotspot cue, Zgadywanka
+3 left-first, Zgadywanka 2–4 cue timing, puzzle placement cues, one voice at a time (the pencil
+delay is the crayon's rise time), maze exits not being buttons.
 Corrections found while wiring them (2026-12-01): a letter-playground object's recording
 continuing over the word screen is the original's behaviour (abc-re §5.3), not a fix; a clip the
 data names but the disc lacks disables its button in the original too.
@@ -82,13 +82,19 @@ A/B/C/V, word 3001 and one game of each module 10–18; puzzle board slots (draw
 wagon hot spots and edge scrolling (`TPrzesunBMP`, 1010:0b00/0e82); hover only on mouse moves
 (`THotSpot`/`TImageHotSpot`, 1018:1bc6, 1d31, 1da1, 248b); drawing by frame number and masks, no
 colour keys (1018:138b, 0ee7); `TAnimujBMP` stepping (1000:3a9d); puzzle placement (1008:1509);
-Win16 timers at the 55 ms tick. The fix `no-auto-return`'s off-state (auto-return 8.4 s after a
-Zgadywanka 1 success) disagrees with Wine, where the game was still up after 10 s; to trace.
+Win16 timers at the 55 ms tick; `TSprawdzanie` counting (1010:1c03); the game forms' handlers
+(no form returns by itself); `THotSpot.Click` waves and K/M alternation (1018:1deb); `TWavePlayer`
+(sndPlaySound, stopped when freed); `TWysunBMP` crayons (1008:378f-387d); `TLabirynt` drag
+(1008:0347-0598, exits 1000:3e82/3ed3); `TRandomMediaPlayer` (Randomize + Random, 1010:0350) and
+Delphi's `Random` (1058:3428/3485). Cursor selection is still data-based (the `TLoadCursors`
+loader at 1008:3340-365f is not disassembled yet).
 
-**Claimed original, needs evidence (R3):** task cue on entering a game; crayon toolbar animation; TELEFON static frame swap; letter-playground hover patch; maze collision
-orientation; layout of `alClient` backgrounds at 640×480; word-screen hover overlays.
+**Claimed original, needs evidence:** task cue on entering a game; TELEFON static frame swap;
+letter-playground hover patch; layout of `alClient` backgrounds at 640×480; Skladanka's
+`TMapowanie`/`TTloMapowanie` placement rules.
 
 **Port additions (marked, may stay on):** ESC back/quit; F11 or Alt+Enter fullscreen; F10 scaling mode; F12
-screenshot; mouse wheel and arrow keys scroll the train; dragging a puzzle piece onto its slot; PNG export with toast messages; all touch
+screenshot; mouse wheel and arrow keys scroll the train; dragging a puzzle piece onto its slot; the
+wrong-answer buzz mixing over speech; PNG export with toast messages; all touch
 controls; the addon fallback directory; the IGLO photo built from the CC BY photo in `addon/IGLO/`
 and the disc's TV border (`src/recipes.c`).

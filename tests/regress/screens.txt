@@ -52,7 +52,7 @@ click 281 364
 click 501 398
 click 560 180            # the correct object: AnimOK plays
 wait 10000               # until the animation has finished (timers differ under Wine)
-known with --original the port returns to the word screen 8.4 s after success (no-auto-return off); the original was still on the game after 10 s (R3: trace TfZgadyw1)
+note no game form returns by itself (TfZgadyw1.oClick 1000:36ea only swaps the animations)
 note TAnimujBMP has no mask flags, so THotSpot.Paint copies its frames opaque (ABC.EXE 1018:150a)
 
 screen puzzle-11002 Puzzle
@@ -102,6 +102,27 @@ screen maze-14016 FLabirynt
 quick 620 313
 click 282 354
 click 501 398
+
+screen maze-carry FLabirynt
+quick 620 313
+click 282 354
+click 501 398
+move 116 348             # over the letter at POld (99+17, 49+299): picked up
+move 120 348             # carried (at most _MaxPredkosc px per move)
+move 124 348
+rest 124 348
+note TLabirynt drag (ABC.EXE 1008:02a5): held letter is the cursor, not drawn
+
+screen maze-drop FLabirynt
+quick 620 313
+click 282 354
+click 501 398
+move 116 348
+move 120 348
+move 124 348
+move 200 348             # 76 px in one move: too fast, dropped at 124,348
+rest 200 348
+note TLabirynt drops the letter on a move faster than _MaxPredkosc (1008:0347)
 
 screen hub-end FCiuchcia
 move 636 308

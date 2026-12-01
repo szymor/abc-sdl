@@ -17,8 +17,8 @@
      - word-screen overlays that only show on hover stay up 2.5 s after a tap;
      - taps hit the nearest component within 14 px (fingertips are wide);
      - train hub: a drag on the wagon strip scrolls it, a tap clicks;
-     - maze: the pointer stays where the finger last was, so the letter keeps
-       moving towards that point after the finger lifts; a ring marks it. */
+     - maze: the finger is the pointer, so touching the letter on the path
+       and sliding along it carries the letter as the mouse does. */
 
 typedef enum { TOUCH_TAP, TOUCH_REVEAL, TOUCH_TRAIN, TOUCH_MAZE } TouchGesture;
 
@@ -42,7 +42,5 @@ void touch_move(TouchInput *t, Scene *s, int lx, int ly, float wx, float wy);
 void touch_up(TouchInput *t, Scene *s);
 /* Once per frame: expire pointer holds. */
 void touch_update(TouchInput *t, Scene *s);
-/* Draw touch aids (the maze target ring) into the current target. */
-void touch_render(const TouchInput *t, Scene *s);
 
 #endif

@@ -3,13 +3,15 @@
 
 #include <stdint.h>
 
-/* Port rule: the random source of the port (today only the music playlist
-   uses it).  Not the original's generator: Delphi's System.Random constant
-   ($08088405) does not occur in ABC.EXE, so how TRandomMediaPlayer picks a
-   track is still to be traced (REPAIR_PLAN R3).  xorshift32; seeded from
-   the clock in play, with a fixed seed in scripts so runs repeat exactly. */
+/* Delphi 1 System.Random as ABC.EXE has it (traced, 1058:3485/3428/34bd):
+   RandSeed := RandSeed * $08088405 + 1, Random(n) = (RandSeed * n) shr 32;
+   Randomize seeds RandSeed from the DOS time (INT 21h AH=2Ch): low word
+   hours:minutes (CX), high word seconds:hundredths (DX).
+   TRandomMediaPlayer calls Randomize before every pick (1010:0350). */
 void rng_seed(uint32_t seed);
-/* Uniform integer in [0, n), n > 0. */
+/* Randomize from a time of day. */
+void rng_randomize(int hours, int minutes, int seconds, int hundredths);
+/* Random(n): uniform integer in [0, n), n > 0. */
 uint32_t rng_below(uint32_t n);
 
 #endif

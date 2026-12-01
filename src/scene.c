@@ -129,7 +129,8 @@ static void scene_apply_cursor(Scene *s)
 
 void scene_render_cursor(Scene *s)
 {
-    const SceneCursor *c = s->cursor;
+    /* A carried maze letter is the cursor: _KursorObiekt (1008:04fe). */
+    const SceneCursor *c = modules_maze_held(s) && s->object_cursor ? s->object_cursor : s->cursor;
     if (!c || s->no_hover || s->mouse_x < 0 || s->mouse_y < 0)
         return;
     SDL_FRect dst = {(float)(s->mouse_x - c->hot_x), (float)(s->mouse_y - c->hot_y),
@@ -204,21 +205,6 @@ static SDL_Texture *texture_from_surface(SDL_Renderer *r, SDL_Surface *surf, int
     return tex;
 }
 
-/* Some 1-bpp masks store black in palette slot 0 and white in slot 1;
-   others use the usual white=0 / black=1 order.  The opaque part is the
-   black silhouette, so the bit meaning has to come from the palette. */
-static bool mask_has_black_index0(DfmValue *v)
-{
-    BmpImage img;
-    if (!decode_blob(v, &img))
-        return false;
-    bool r = img.bpp == 1 && img.ncolors >= 2 &&
-             img.palette[0][0] == 0 && img.palette[0][1] == 0 && img.palette[0][2] == 0 &&
-             img.palette[1][0] == 255 && img.palette[1][1] == 255 && img.palette[1][2] == 255;
-    bmp_free(&img);
-    return r;
-}
-
 /* Decode a 1-bpp BMP blob to a byte-per-pixel mask (1 = palette index 1).
    flip=true gives screen/top-down rows; flip=false keeps BMP (bottom-up)
    row order, which is what TLabirynt's entrance coordinates use. */
@@ -243,7 +229,11 @@ static unsigned char *mask_from_blob(DfmValue *v, int *w, int *h, bool flip, boo
         int src_y = flip ? y : H - 1 - y;
         const uint8_t *row = img.index + (size_t)src_y * W;
         for (int x = 0; x < W; x++) {
-            if (row[x]) {
+            /* Black is solid: the original ANDs the mask into the background
+               (ABC.EXE 1018:0ee7) and tests Pixels[x,y] = 0 for hits
+               (1018:1c47); which palette index holds black varies. */
+            const uint8_t *col = img.palette[row[x]];
+            if (col[0] + col[1] + col[2] < 384) {
                 mask[y * W + x] = 1;
                 count++;
                 if (x < minx) minx = x;
@@ -499,18 +489,12 @@ static void load_comp(Scene *s, Comp *c)
         bool shape = false;
         c->mask = mask_from_blob(maskv, &c->mask_w, &c->mask_h, true, &shape);
         c->mask_shape = shape;
-        /* TMapowanie masks normally use palette 0=white / 1=black, but a
-           few (e.g. AUTO's m4 mirrors) store the palette the other way. */
-        if (c->cls == CC_MAPOWANIE && c->mask && mask_has_black_index0(maskv)) {
-            for (int i = 0; i < c->mask_w * c->mask_h; i++)
-                c->mask[i] ^= 1;
-        }
     }
     /* A mouse-only mask defines the clickable silhouette; it must not key
        the sprite itself.  Letter-playground objects therefore replace their
        baked artwork with the complete hover patch. */
     if (c->cls == CC_MAPOWANIE || c->cls == CC_PRZESUN ||
-        c->cls == CC_WYSUN || (c->mask_graph && c->mask_shape))
+        c->cls == CC_WYSUN || c->cls == CC_LABIRYNT || (c->mask_graph && c->mask_shape))
         apply_mask_alpha(s, c);
 
     /* Embedded WAVs. */
@@ -546,11 +530,9 @@ static void load_comp(Scene *s, Comp *c)
            referencing both the K and M recordings. */
         bool duplicate = c->click_file[0] && c->click_file2[0] &&
                          str_ieq(c->click_file, c->click_file2);
-        /* Port fixes: FIX_DUPLICATE_TAKE (JAMNIK, data) and, for scenes that
-           name only one take, FIX_VOICE_ALTERNATION (the sibling is what the
-           alternation plays second). */
-        if ((missing_one && fix_on(FIX_VOICE_ALTERNATION)) ||
-            (duplicate && fix_on(FIX_DUPLICATE_TAKE))) {
+        /* Port fix FIX_DUPLICATE_TAKE (data): JAMNIK names one take twice and
+           a few words name only one; load the K/M sibling as the other. */
+        if ((missing_one || duplicate) && fix_on(FIX_DUPLICATE_TAKE)) {
             const char *known = missing_one
                                     ? (c->wav_click ? c->click_file : c->click_file2)
                                     : c->click_file;
@@ -613,6 +595,7 @@ static void load_comp(Scene *s, Comp *c)
         c->slide_max = c->height - visible;
         if (c->slide_max < 1)
             c->slide_max = 46;
+        c->interval = (int)dfm_int(src, "_TimerInterval", 1);
         c->slide_speed = (int)dfm_int(src, "_Skok", 20);
         if (c->slide_speed < 1)
             c->slide_speed = 20;
@@ -1349,16 +1332,11 @@ void comp_set_state(Scene *s, Comp *c, CompState st)
     if (c->state == st)
         return;
     c->state = st;
-    if (c->cls == CC_WYSUN && fix_on(FIX_ONE_VOICE)) {
-        /* Port fix FIX_ONE_VOICE: pencils speak on hover only after a short
-           dwell, so a pointer passing through (or already resting over the
-           toolbar when a game opens) does not cut the task instruction. */
-        if (st == ST_ABNORMAL && c->autoplay_abnormal && c->wav_abnormal) {
-            c->hover_wave_pending = true;
-            c->hover_wave_at = clock_ms() + 250;
-        } else {
-            c->hover_wave_pending = false;
-        }
+    if (c->cls == CC_WYSUN) {
+        /* TWysunBMP (ABC.EXE 1008:37f1/378f/387d): hovering only starts the
+           crayon rising; it turns abnormal, and speaks, when it reaches the
+           top (unless _WaveFirstAbnormal).  Leaving first cancels the cue. */
+        c->hover_wave_pending = st == ST_ABNORMAL && c->autoplay_abnormal && c->wav_abnormal;
     } else {
         play_state_wave(s, c, st);
     }
@@ -1369,21 +1347,13 @@ void comp_play_click(Scene *s, Comp *c)
     MIX_Audio *a = NULL;
     bool word_voice = s->module == 3 &&
                       (str_ieq(c->name, "sylaby") || str_ieq(c->name, "rzecz")) &&
-                      c->wav_click && c->wav_click2 && fix_on(FIX_VOICE_ALTERNATION);
+                      c->wav_click && c->wav_click2;
     if (word_voice) {
-        /* Port fix FIX_VOICE_ALTERNATION (off: the state's take every time).
-           Word-screen titles and object images store both the K and M
-           recording.  Alternate them on successive clicks.  The first click
-           keeps the state-appropriate take, so existing normal/abnormal
-           behaviour is unchanged until the second click. */
-        if (!c->click_alt_started) {
-            a = c->state == ST_ABNORMAL ? c->wav_click2 : c->wav_click;
-            c->click_alt_second = (a == c->wav_click);
-        } else {
-            a = c->click_alt_second ? c->wav_click2 : c->wav_click;
-            c->click_alt_second = !c->click_alt_second;
-        }
-        c->click_alt_started = true;
+        /* THotSpot.Click (ABC.EXE 1018:1deb): with _WaveClickFile2 set, a
+           flag flips before each click's sound and selects the file: the
+           first click plays _WaveClickFile2, then they alternate. */
+        c->click_alt_second = !c->click_alt_second;
+        a = c->click_alt_second ? c->wav_click2 : c->wav_click;
         if (getenv("ABC_DEBUG"))
             fprintf(stderr, "word voice %s -> %s\n", c->name,
                     a == c->wav_click2 ? "second" : "first");
@@ -1613,7 +1583,7 @@ static void hover_wave_update(Scene *s)
             c->hover_wave_pending = false;
             continue;
         }
-        if (s->now >= c->hover_wave_at) {
+        if (c->cls == CC_WYSUN ? c->slide <= 0.0f : s->now >= c->hover_wave_at) {
             c->hover_wave_pending = false;
             if (c->wav_abnormal)
                 audio_play(c->wav_abnormal, 1.0f);
@@ -1706,28 +1676,29 @@ void scene_update(Scene *s, float dt)
             bool over = comp_contains(s, c, s->mouse_x, s->mouse_y);
             if (s->no_hover)
                 over = true; /* port addition: crayons stay raised without hover */
+            /* _Skok pixels per timer tick (_TimerInterval at the Win16 tick). */
             float target = over ? 0.0f : (float)c->slide_max;
-            float step = (float)c->slide_speed * 100.0f * dt;
-            if (step < 1.0f)
-                step = 1.0f;
-            if (c->slide > target) {
-                c->slide -= step;
-                if (c->slide < target) c->slide = target;
-            } else if (c->slide < target) {
-                c->slide += step;
-                if (c->slide > target) c->slide = target;
+            int period = clock_win16_period(c->interval > 0 ? c->interval : 1);
+            if (!c->anim_next)
+                c->anim_next = s->now + (uint64_t)period;
+            while (s->now >= c->anim_next) {
+                c->anim_next += (uint64_t)period;
+                if (c->slide > target) {
+                    c->slide -= (float)c->slide_speed;
+                    if (c->slide < target) c->slide = target;
+                } else if (c->slide < target) {
+                    c->slide += (float)c->slide_speed;
+                    if (c->slide > target) c->slide = target;
+                }
             }
         }
     }
 
     modules_update(s, dt);
 
-    /* Port fix FIX_NO_AUTO_RETURN off: a finished activity returns to its
-       word screen once its completion delay has passed (unverified). */
-    if (!fix_on(FIX_NO_AUTO_RETURN) && s->complete && s->complete_at &&
-        s->module >= 10 && s->return_id > 0 && !s->request_pending &&
-        s->now >= s->complete_at + (uint64_t)s->complete_delay_ms)
-        scene_request(s, s->return_id);
+    /* A finished activity stays on screen: no game form returns by itself
+       (their handlers, ABC.EXE 1000:2da3-3797, 1008:0889-15c5, never set
+       ModalResult, and no TSprawdzanie.OnLicznik is wired). */
 
     if (s->video && !video_tick(s->video, s->now)) {
         video_close(s->video);
@@ -1757,6 +1728,7 @@ static bool comp_drawable(Comp *c)
     case CC_ANIM:
     case CC_MAPOWANIE:
     case CC_PRZESUN:
+    case CC_LABIRYNT:
         return true;
     default:
         return false;
@@ -1850,6 +1822,14 @@ static void render_comp(Scene *s, Comp *c)
     }
     if (!c->tex)
         return;
+    if (c->cls == CC_LABIRYNT) {
+        /* TLabirynt draws its letter centred on POld (ABC.EXE 1008:0598). */
+        SDL_FRect d = {(float)(s->player_x - c->frame_w / 2), (float)(s->player_y - c->frame_h / 2),
+                       (float)c->frame_w, (float)c->frame_h};
+        SDL_FRect sr = {0, 0, (float)c->frame_w, (float)c->frame_h};
+        SDL_RenderTexture(s->renderer, c->tex, &sr, &d);
+        return;
+    }
     int frame = n;
     if (frame > c->frame_count)
         frame = c->frame_count;
@@ -1901,26 +1881,6 @@ void scene_render(Scene *s)
     }
     if (drag_idx >= 0)
         render_comp(s, &s->comps[drag_idx]);
-
-    if (s->module == 14 && s->player_init) {
-        /* The maze object is a cursor in the original (TLabirynt
-           _KursorObiekt -> LIT_C...).  The port draws that cursor's image
-           at the object's position; how the original moves it is traced in
-           R3.  Without ABC.EXE the word's initial stands in. */
-        const SceneCursor *oc = s->object_cursor;
-        if (oc) {
-            SDL_FRect dst = {(float)(s->player_x - oc->hot_x), (float)(s->player_y - oc->hot_y),
-                             (float)oc->w, (float)oc->h};
-            SDL_RenderTexture(r, oc->tex, NULL, &dst);
-        } else {
-            const char *title = scene_word_title(s->id % 1000);
-            char letter[2] = {title && title[0] ? title[0] : '?', 0};
-            int tw = font_text_width(letter, 3);
-            int th = font_text_height(3);
-            font_draw(r, (float)(s->player_x - tw / 2), (float)(s->player_y - th / 2), letter, 3,
-                      0, 0, 0);
-        }
-    }
 
     modules_render_overlay(s);
 

@@ -10,6 +10,9 @@
 #include "midi.h"
 #include "opl.h"
 #include "rng.h"
+#include "clock.h"
+
+#include <time.h>
 #include "wav.h"
 
 bool audio_enabled = false;
@@ -42,10 +45,23 @@ static int music_next_index(void)
         return -1;
     if (!music_random_loop)
         return (music_current + 1) % music_count;
-    int idx = (int)rng_below((uint32_t)music_count);
-    if (music_count > 1 && idx == music_current)
-        idx = (idx + 1 + (int)rng_below((uint32_t)(music_count - 1))) % music_count;
-    return idx;
+    /* TRandomMediaPlayer.PlayRandom (ABC.EXE 1010:0350): Randomize, then
+       Random(_Liczba); the same track may come again.  The time of day is
+       the virtual clock's in scripts, so runs repeat. */
+    int h, m, sec, cs;
+    if (clock_is_virtual()) {
+        uint64_t t = clock_ms() % 86400000u;
+        h = (int)(t / 3600000u); m = (int)(t / 60000u % 60u);
+        sec = (int)(t / 1000u % 60u); cs = (int)(t / 10u % 100u);
+    } else {
+        time_t now = time(NULL);
+        struct tm *lt = localtime(&now);
+        uint64_t ms = SDL_GetTicks();
+        h = lt ? lt->tm_hour : 0; m = lt ? lt->tm_min : 0;
+        sec = lt ? lt->tm_sec : 0; cs = (int)(ms / 10u % 100u);
+    }
+    rng_randomize(h, m, sec, cs);
+    return (int)rng_below((uint32_t)music_count);
 }
 
 /* MIDI music: the disc's .MID files played through the vendored OPL3
@@ -155,7 +171,6 @@ bool audio_init(void)
     for (int i = 0; i < AUDIO_TRACKS; i++)
         tracks[i] = MIX_CreateTrack(mixer);
     audio_enabled = true;
-    rng_seed((uint32_t)SDL_GetTicksNS());   /* scripts reseed with a fixed value */
     synth_init();
     return true;
 }
@@ -263,9 +278,9 @@ void audio_play(MIX_Audio *a, float gain)
        the child should never hear the rules explanation and an item cue
        simultaneously; starting a new cue interrupts the previous one.
        MIDI playlists are managed separately and are not affected. */
-    /* Port fix FIX_ONE_VOICE; off, cues overlap as separate players. */
-    if (fix_on(FIX_ONE_VOICE))
-        audio_stop_all();
+    /* The original plays every cue with sndPlaySound (TWavePlayer,
+       ABC.EXE 1010:2559/25ec): a new sound stops the one playing. */
+    audio_stop_all();
     int pick = next_track;
     next_track = (next_track + 1) % AUDIO_TRACKS;
     if (!tracks[pick])

@@ -148,7 +148,7 @@ if grep -q "IGLO hotspot" "$TMP/orig.log"; then
     echo "IGLO hotspot added in the original profile" >&2
     exit 1
 fi
-grep -q "^scene=3001 " "$TMP/orig.log"              # finished game returned
+grep -q "^scene=15001 .*complete=1" "$TMP/orig.log"  # finished game stays (no form returns, R3)
 grep -q "^scene=3046 " "$TMP/orig.log"              # 'fix iglo on' relinks
 ls "$DATA/FRM" | sed 's/\.FRM$//' | sort -n |
     awk '{print "scene "$1"\nrender\ndump"}' > "$TMP/orig-all.txt"
@@ -156,12 +156,12 @@ SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --original --script "$TMP/ori
     > "$TMP/orig-all.log" 2>&1
 [ "$(grep -c "^scene=" "$TMP/orig-all.log")" -eq 294 ]
 "$BIN" --list-fixes --original | grep -q "^iglo  *off"
-echo "   content anomalies back, auto-return, all 294 scenes render; fix NAME on works"
+echo "   content anomalies back, finished games stay, all 294 scenes render; fix NAME on works"
 
 echo "== touch mapping"
 # src/touch.c maps finger gestures onto the mouse model: reveal-first taps in
-# the letter playground, drag-scrolling the train, and a maze target that the
-# letter keeps heading for after the finger lifts.
+# the letter playground, drag-scrolling the train, and carrying the maze
+# letter with the finger (the finger is the pointer, TLabirynt's drag).
 cat > "$TMP/touch.txt" <<'EOF'
 scene 2003
 wait 100
@@ -181,16 +181,19 @@ wait 100
 dump
 scene 14016
 wait 100
-tap 150 300
-wait 1500
+tdown 116 348
+tmove 120 348
+tmove 124 348
+tup
+wait 100
 dump
 EOF
 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --script "$TMP/touch.txt" > "$TMP/touch.log" 2>&1
 grep -q "^scene=2003 " "$TMP/touch.log"               # first tap only reveals
 grep -q "^scene=3014 " "$TMP/touch.log"               # second tap opens the word
 grep -q "^scene=1001 .*scroll=300" "$TMP/touch.log"   # drag scrolled the train
-grep -q "^scene=14016 .*player=150,300" "$TMP/touch.log"  # letter reached the tap
-echo "   reveal-first tap, train drag and maze target work through the mapping"
+grep -q "^scene=14016 .*player=124,348" "$TMP/touch.log"  # letter carried along
+echo "   reveal-first tap, train drag and carrying the maze letter work through the mapping"
 
 echo "== viewer"
 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --view 3046/rzecz --out "$TMP/view.png" \
@@ -897,13 +900,16 @@ dump
 EOF
 ABC_DEBUG=1 SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy "$BIN" \
     --data "$DATA" --script "$TMP/zg3sel.txt" > "$TMP/zg3sel.log" 2>&1
-grep -q "zg3 right-first ignored: z1" "$TMP/zg3sel.log"
-grep -q "scene=17012 found=0 target=3 sel=-1" "$TMP/zg3sel.log"
-grep -q "draw o1 .*state=1" "$TMP/zg3sel.log"
-grep -q "draw o1 .*state=2" "$TMP/zg3sel.log"
-grep -q "scene=17012 found=1 target=3 sel=-1" "$TMP/zg3sel.log"
-grep -q "scene=17012 found=0 target=3 sel=-1" "$TMP/zg3sel.log"
-echo "   right-first ignored; pairs lock once; wrong match clears the selection"
+# TfZgadyw3.oClick/zClick (ABC.EXE 1000:3054/30cd): a right object without
+# its selected partner is a wrong click; a wrong match keeps the selection.
+dumps=$(grep "^scene=17012" "$TMP/zg3sel.log")
+echo "$dumps" | sed -n 1p | grep -q "found=0 target=3 sel=-1"    # right first: nothing selected
+grep -q "draw o1 .*state=1" "$TMP/zg3sel.log"                    # o1 selected (abnormal)
+echo "$dumps" | sed -n 3p | grep -q "found=1 target=3 sel=-1"    # o1 + z1 paired
+grep -q "draw o1 .*state=2" "$TMP/zg3sel.log"                    # paired: special
+echo "$dumps" | sed -n 4p | grep -q "found=1 target=3"            # a pair counts once
+echo "$dumps" | sed -n 5p | grep -q "found=0 target=3 sel=1"     # wrong match keeps o1
+echo "   right-first is wrong; pairs lock once; a wrong match keeps the selection"
 
 echo "== Szczegoly success/penultimate/final cue timing"
 cat > "$TMP/szczcues.txt" <<'EOF'

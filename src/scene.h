@@ -252,6 +252,8 @@ void modules_train_scroll_to(Scene *s, int scroll);
 void modules_train_aim(Scene *s, int x, int y);
 /* A mouse move reached the scene (after hover). */
 void modules_pointer_moved(Scene *s);
+/* The maze letter is being carried (TLabirynt abnormal). */
+bool modules_maze_held(Scene *s);
 bool modules_click(Scene *s, int x, int y, Comp *hit);
 void modules_render_overlay(Scene *s);
 const char *scene_word_title(int word);

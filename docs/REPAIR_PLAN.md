@@ -221,9 +221,18 @@ fixed, each checked against Wine by `tools/regress.py`:
 - `TAnimujBMP` (1000:3a71/3a9d/3a43): frame list stepping, last frame on stop.
 - Puzzle (`TfPuzzle.pClick` 1008:1509): piece and slot turn special; nothing is moved.
 - Win16 timers run at the 55 ms tick (`clock_win16_period`).
-Remaining: `TSprawdzanie` counting, Zgadywanka 1–4 and Skladanka scoring (with the auto-return
-question), `TMapowanie`, `TLabirynt` collision, `TWysunBMP` timing, `TRandomMediaPlayer`, cursor
-selection, `Random` seeding.
+*Part 2 done (same day):* forms' published method and field tables give every handler; traced
+`TSprawdzanie.Decrement` (1010:1c03), all game forms (no form returns by itself: auto-return was a
+port invention), `THotSpot.Click` (waves, K/M alternation starting with file 2), `TWavePlayer`
+(sndPlaySound: one sound at a time; freeing the form stops it), `TWysunBMP` crayons (cue when
+fully risen), the `TLabirynt` drag (pick up by moving over the letter on the path, drop when off
+the path or faster than `_MaxPredkosc` per move; exits 1000:3e82/3ed3), `TRandomMediaPlayer`
+(Randomize before each `Random(_Liczba)`, repeats allowed) and Delphi's `Random`
+(`RandSeed*$08088405+1`, split into 16-bit steps at 1058:3485, which is why the 32-bit constant
+was not found). Masks: black is solid, whatever its palette index. Seven former port fixes were
+the original's behaviour and are now unconditional; the maze, crayons, Zgadywanka 3 and the music
+picks follow the code. Still open: `TMapowanie`/`TTloMapowanie` (Skladanka), the `TLoadCursors`
+loader (1008:3340-365f, not disassembled), the TV form.
 
 ### R4 — Video on the audio clock
 Derive the current frame from audio actually played (`submitted − queued − latency`), continue on
@@ -325,11 +334,9 @@ mode. Compile with `-Wpedantic -Wshadow`, C17, extensions off.
   `wait` advances in 16 ms steps without sleeping; the suite now runs in ~18 s and a script run
   twice gives identical states, music choices and pixels (tested). Script typos and bad arguments
   fail with the line number; `seed N` reseeds.*
-- *Randomness: `src/rng.c` (xorshift32, a labelled port rule) replaces `rand()` in the music
-  playlist, the only random choice in the port; scripts seed it with 1. Delphi's `Random` was
-  not reproduced: its multiplier `$08088405` occurs nowhere in `ABC.EXE` (searched as a 32-bit
-  constant and as 16-bit halves), so the original most likely does not link `System.Random`;
-  how `TRandomMediaPlayer` picks a track moves to R3.*
+- *Randomness: `src/rng.c` replaces `rand()` in the music playlist. (R3 later found Delphi's
+  `Random` in `ABC.EXE` after all, its multiplier split into 16-bit steps, and `src/rng.c` now is
+  that generator, seeded by `Randomize` from the time of day; the virtual clock's in scripts.)*
 - *`tools/check`: Release suite, the suite on an ASan + UBSan build plus a leak-checked
   `abc-tool self-test`, and `--fuzz N` libFuzzer runs (`tests/fuzz/fuzz.c`, `ABC_FUZZ` CMake
   option) for the DFM, BMP, WAV, MIDI and NE readers, seeded from the disc by
@@ -376,7 +383,7 @@ dependencies on desktop to match Android.
 
 ## 4. Feedback for the guidelines file
 - §8 item 4 lists MS C and Borland C `rand()`; this title is Delphi 1, whose `Random` uses
-  `RandSeed := RandSeed * $08088405 + 1` *(general knowledge, verify against `ABC.EXE`)*. Worth
-  adding once confirmed.
+  `RandSeed := RandSeed * $08088405 + 1`, confirmed in `ABC.EXE` (1058:3485, the multiply done
+  in 16-bit pieces, so a search for the 32-bit constant misses it). Worth adding.
 - §10 "Other engines" mentions Delphi 1 but not that its forms are DFM (`TPF0`) resources; that is
   the "engine plus data file" case and could be noted.

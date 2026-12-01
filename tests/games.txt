@@ -172,7 +172,9 @@ wait 200
 dump
 scene 14016
 wait 100
-player 460 235
+player 444 235          # letter next to the good exit
+move 444 235            # moving over it on the path picks it up
+move 456 235            # carried into WyjDobre
 wait 2500
 dump
 move 620 450
