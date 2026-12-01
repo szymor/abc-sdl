@@ -11,7 +11,7 @@ alters these. The conformance review and repair steps R0–R9 are in
 |---|---|
 | Platforms | Linux, Windows, Android. No macOS, no web. |
 | Fidelity bar | Faithful, with enhancements. Port fixes stay on by default, but each sits behind a switch, and an "original" profile turns them all off for regression runs against the original. |
-| Stack | C17, SDL3, SDL3_mixer, FFmpeg (AVI), a vendored OPL3 emulator. FluidSynth is removed. SDL3_image goes if the minimum SDL3 can save PNGs. |
+| Stack | C17, SDL3, SDL3_mixer, FFmpeg (AVI), a vendored OPL3 emulator. FluidSynth is removed. SDL3_image removed (R9): SDL 3.4's `SDL_SavePNG` writes the PNG export. |
 | Licence | MIT for the port's code ([`LICENSE`](../LICENSE)). Game content belongs to its owners and is never in the repo or the packages. |
 | Addon | Only project-made files, each with author and licence. Disc-derived material is built from the user's disc at run time. |
 | Screenshots in docs | Allowed only as quotation in the RE docs (abc-re `docs/images/`): a few unscaled captures, each credited "© 1996 OPTIMUS NEXUS / „WiT & Luk”, quoted for analysis"; never in packages, tests or the addon (2026-11-30, amends guideline rule 2). |
@@ -27,9 +27,9 @@ alters these. The conformance review and repair steps R0–R9 are in
 | 3 | Engine MVP, one screen end to end | Done |
 | 4 | All content | Done: 294 scenes, all modules playable |
 | 5 | Widgets | Done (crayon toolbar, palette, puzzle tray) |
-| 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors drawn into the picture with correct colours, maze uses `LIT_*` (R5); settings file done (R6); licence notices in the app missing (R9) |
+| 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors drawn into the picture with correct colours, maze uses `LIT_*` (R5); settings file done (R6); notices in every package and in the app, package checks, decode-only FFmpeg on Windows (R9; first CI run pending) |
 | 7 | Regression harness against the original | Done (R8, 2026-12-01): `tools/regress.py` compares 18 screens with the original under Wine, 16 pixel-identical, 2 known differences for R3. Self-consistency tests in `tests/run.sh` run on a virtual clock and repeat exactly; `tools/check` adds sanitizers and fuzzing (R7). |
-| R | Repair steps R0–R9 | R0, R1, R2, R6, R7, R5, R8 done (2026-12-01); next R3, R4, R9 (owner's order); R1.5 history rewrite waits for the owner |
+| R | Repair steps R0–R9 | R0–R9 done (2026-12-01; R9's CI parts run on the next push, which also replaces `latest`: owner decision); R1.5 history rewrite waits for the owner |
 
 ## Risks
 
@@ -37,9 +37,9 @@ alters these. The conformance review and repair steps R0–R9 are in
 |---|---|---|
 | Many game rules come from observation, not code (README "ambiguous data" list, transparency heuristics) | Behaviour may differ from the original in untested paths | R3: trace the rules in `ABC.EXE`, label the evidence |
 | Pixel comparison covers 18 start-of-screen states only | Differences in later states (hover, drags, finished games) go unnoticed | Extend `tests/regress/screens.txt` as R3 traces each rule; run `tools/regress.py` after every milestone |
-| Video is timed by the wall clock | A/V drift on slow devices | R4: drive video from the audio clock |
+| Output latency is taken as one device buffer (`SDL_GetAudioDeviceFormat`); the OS mixer's own latency is not reported | Picture can lead the sound by the system latency (tens of ms; more on some Android devices) | Measure on the Android test devices; add a latency setting if it shows |
 | Delphi 1 NE decompilation is hard; tool support is uncertain | R3 is slow | Start from DFM event-handler names and strings; trace only the rules the port needs |
-| The public `latest` release and git history still contain the removed OGG and addon files | Disc-derived content stays downloadable | Owner decides whether to replace the release and rewrite history (R1.5) |
+| Git history still contains the removed OGG and addon files; the public `latest` release holds them until the next push | Disc-derived content stays downloadable | The next push replaces `latest` with checked packages (owner decision 2026-12-01: CI job unchanged); the history rewrite waits for the owner (R1.5) |
 | Original disc data only exists locally in a file manager Trash folder | Data can be lost on a Trash purge, so tests can't run | Restore the extracted tree outside Trash, or re-extract it with `docs/abc-re/tools/extract_mdf.sh` |
 
 ## Dropped on purpose
@@ -95,6 +95,12 @@ letter-playground hover patch; layout of `alClient` backgrounds at 640×480.
 
 **Port additions (marked, may stay on):** ESC back/quit; F11 or Alt+Enter fullscreen; F10 scaling mode; F12
 screenshot; mouse wheel and arrow keys scroll the train; dragging a puzzle piece onto its slot; the
-wrong-answer buzz mixing over speech; PNG export with toast messages; all touch
+wrong-answer buzz mixing over speech; PNG export with toast messages; `--licenses` and the Android
+licences screen (R9); all touch
 controls; the addon fallback directory; the IGLO photo built from the CC BY photo in `addon/IGLO/`
-and the disc's TV border (`src/recipes.c`).
+and the disc's TV border (`src/recipes.c`); the pause on Android background or lost audio focus,
+which freezes a playing clip with its soundtrack (R4).
+
+**Video timing (R4, 2026-12-01):** clips follow their soundtrack's clock and end at their AVI
+stream length. Basis: data (AVI headers: photo clips hold pictures through null frames). Not yet
+compared under Wine: when the TV buttons release after a photo clip.

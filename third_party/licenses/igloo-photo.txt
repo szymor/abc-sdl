@@ -1,0 +1,12 @@
+addon/IGLO/igloo.bmp
+
+Photo: "Un igloo ma non siamo in alaska ma nei pressi della Pala di Santa"
+by Maurizio Ceol, via Panoramio, Wikimedia Commons:
+https://commons.wikimedia.org/wiki/File:Un_igloo_ma_non_siamo_in_alaska_ma_nei_pressi_della_Pala_di_Santa_-_panoramio.jpg
+
+Licence: Creative Commons Attribution 3.0 Unported (CC BY 3.0),
+https://creativecommons.org/licenses/by/3.0/
+
+Changed: scaled from 4000x3000 to 320x240 and saved as BMP
+(tools/make_iglo_photo.py). The program shows it inside a TV border taken
+from the user's own disc at run time.

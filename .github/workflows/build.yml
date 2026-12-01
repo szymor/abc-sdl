@@ -32,8 +32,8 @@ jobs:
       - name: Install build dependencies
         run: >-
           pacman -S --noconfirm --needed
-          base-devel cmake ninja pkgconf
-          sdl3 sdl3_image sdl3_mixer ffmpeg
+          base-devel cmake ninja pkgconf python
+          sdl3 sdl3_mixer ffmpeg
 
       - name: Configure and build
         run: |
@@ -49,16 +49,18 @@ jobs:
           cp build/abc-sdl "dist/$name/"
           cp -r addon "dist/$name/"
           cp README.md LICENSE "dist/$name/"
-          cp third_party/LICENSES.md "dist/$name/THIRD-PARTY-LICENSES.md"
+          python tools/make_notices.py --platform linux \
+            --out "dist/$name/THIRD-PARTY-NOTICES.txt"
           cat > "dist/$name/README-linux.txt" <<'EOF'
           Built on Arch Linux.
 
           Runtime packages:
-            sdl3 sdl3_image sdl3_mixer ffmpeg
+            sdl3 sdl3_mixer ffmpeg
 
           Run ./abc-sdl --data /path/to/abc
           EOF
           tar -C dist -czf "$name.tar.gz" "$name"
+          python tools/check_package.py linux "$name.tar.gz"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -83,15 +85,39 @@ jobs:
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-pkgconf
             mingw-w64-x86_64-sdl3
-            mingw-w64-x86_64-sdl3-image
             mingw-w64-x86_64-sdl3-mixer
-            mingw-w64-x86_64-ffmpeg
+            mingw-w64-x86_64-python
+            make
+            diffutils
+            curl
+            tar
+            xz
             zip
+
+      # Decode-only, LGPL-only FFmpeg as DLLs (R9), instead of MSYS2's full
+      # package with its GPL parts and external codec libraries.
+      - name: Cache FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: third_party/ffmpeg/windows-x86_64
+          key: ffmpeg-windows-${{ hashFiles('tools/build-ffmpeg-windows.sh', 'tools/ffmpeg-config.sh') }}
+
+      - name: Build decode-only FFmpeg
+        shell: msys2 {0}
+        run: |
+          if ! ls third_party/ffmpeg/windows-x86_64/bin/avcodec-*.dll >/dev/null 2>&1; then
+            tools/build-ffmpeg-windows.sh
+          fi
 
       - name: Configure and build
         shell: msys2 {0}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          set -euo pipefail
+          ff="$PWD/third_party/ffmpeg/windows-x86_64"
+          export PKG_CONFIG_PATH="$ff/lib/pkgconfig"
+          export PATH="$ff/bin:$PATH"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release | tee cmake.log
+          grep -q "FFmpeg found" cmake.log
           cmake --build build
           ./build/abc-sdl.exe --help >/dev/null
 
@@ -105,14 +131,15 @@ jobs:
           cp build/abc-sdl.exe "$dest/"
           cp -r addon "$dest/"
           cp README.md LICENSE "$dest/"
-          cp third_party/LICENSES.md "$dest/THIRD-PARTY-LICENSES.md"
           cat > "$dest/README-windows.txt" <<'EOF'
           Windows x86_64 build (MSYS2/MinGW).
 
-          Run:  abc-sdl.exe --data C:\path\to\abc
+          Run abc-sdl.exe and choose the folder or CD image of your own disc,
+          or run:  abc-sdl.exe --data C:\path\to\abc
 
-          The addon/ directory is included.  For MIDI music, set
-          ABC_SOUNDFONT=C:\path\to\a\GM\soundfont.sf2 before launching.
+          Licences of the included libraries: THIRD-PARTY-NOTICES.txt.
+          The FFmpeg DLLs (avcodec-*.dll, ...) are a decode-only LGPL build
+          that you may replace with your own build of the same version.
           EOF
 
           # Copy every MinGW runtime DLL referenced by the executable, and
@@ -129,8 +156,39 @@ jobs:
             done
           }
           copy_dlls build/abc-sdl.exe
+          ff="$PWD/third_party/ffmpeg/windows-x86_64"
+          for dll in "$ff"/bin/*.dll; do
+            cp "$dll" "$dest/"
+            copy_dlls "$dll"
+          done
+
+          # Licence texts of every MSYS2 package a shipped DLL comes from.
+          lic=dist/licenses-src
+          mkdir -p "$lic"
+          for dll in "$dest"/*.dll; do
+            b=$(basename "$dll")
+            [ -f "$ff/bin/$b" ] && continue
+            pkg=$(pacman -Qqo "/mingw64/bin/$b")
+            d="$lic/${pkg#mingw-w64-x86_64-}"
+            mkdir -p "$d"
+            echo "$b" >> "$d/FILES"
+            if [ ! -f "$d/VERSION" ]; then
+              pacman -Q "$pkg" | cut -d' ' -f2 > "$d/VERSION"
+              pacman -Qi "$pkg" | sed -n 's/^Licenses *: *//p' > "$d/SPDX"
+              pacman -Qlq "$pkg" | grep -E '/share/licenses/.+[^/]$' |
+                while read -r f; do cp "$f" "$d/"; done || true
+              if [ "$(ls "$d" | wc -l)" -le 3 ]; then
+                url=$(pacman -Qi "$pkg" | sed -n 's/^URL *: *//p')
+                printf 'The MSYS2 package %s ships no licence file.\nLicence (package metadata): %s\nUpstream: %s\n' \
+                  "$pkg" "$(cat "$d/SPDX")" "$url" > "$d/LICENSE-from-package-metadata.txt"
+              fi
+            fi
+          done
+          python tools/make_notices.py --platform windows --ffmpeg "$ff" \
+            --components "$lic" --out "$dest/THIRD-PARTY-NOTICES.txt"
 
           (cd dist && zip -9 -r "$name.zip" "$name")
+          python tools/check_package.py windows "dist/$name.zip"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -172,7 +230,7 @@ jobs:
           path: |
             android/app/libs
             third_party/ffmpeg
-          key: android-deps-${{ runner.os }}-${{ hashFiles('tools/fetch_android_deps.sh', 'tools/ndk-build-ffmpeg.sh') }}
+          key: android-deps-${{ runner.os }}-${{ hashFiles('tools/fetch_android_deps.sh', 'tools/ndk-build-ffmpeg.sh', 'tools/ffmpeg-config.sh') }}
 
       - name: Fetch SDL AARs
         run: tools/fetch_android_deps.sh
@@ -191,7 +249,9 @@ jobs:
         run: ./gradlew --no-daemon assembleRelease
 
       - name: Collect APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk abc-sdl-android-release.apk
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk abc-sdl-android-release.apk
+          python3 tools/check_package.py android abc-sdl-android-release.apk
 
       - uses: actions/upload-artifact@v4
         with:

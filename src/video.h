@@ -9,11 +9,19 @@ typedef struct VideoPlayer VideoPlayer;
 
 /* Open an AVI and decode its first frame. Returns NULL if the codec is not
    available or the file cannot be opened. Audio is decoded once and started
-   immediately (unless the audio subsystem is disabled). */
+   together with the clip clock (unless the audio subsystem is disabled). */
 VideoPlayer *video_open(SDL_Renderer *renderer, const char *path);
 
-/* Advance playback. Returns false once the clip has finished. */
+/* Advance playback to game time now_ms. Returns false once the clip has
+   finished.  Clip time follows the soundtrack actually heard (R4,
+   src/avclock.h). */
 bool video_tick(VideoPlayer *v, uint64_t now_ms);
+
+/* Freeze or continue the clip and its soundtrack (port pause). */
+void video_set_paused(VideoPlayer *v, bool paused, uint64_t now_ms);
+
+/* Clip time of the last tick, ms. */
+double video_clip_time(const VideoPlayer *v);
 
 /* Port addition: play an RGBA picture as a silent still clip lasting
    duration_ms.  The surface is copied; the caller keeps ownership. */

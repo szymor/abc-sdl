@@ -12,7 +12,6 @@
 #include "util.h"
 
 #include <SDL3/SDL.h>
-#include <SDL3_image/SDL_image.h>
 #include <math.h>
 #include <errno.h>
 #include <stdio.h>
@@ -253,6 +252,27 @@ static const char *pick_addon_root(const char *requested)
     return "addon";
 }
 
+/* Port addition (R9): the notices file shipped next to the program
+   (tools/make_notices.py). */
+static void print_notices(void)
+{
+    const char *base = SDL_GetBasePath();
+    char path[1024];
+    snprintf(path, sizeof(path), "%sTHIRD-PARTY-NOTICES.txt", base ? base : "");
+    size_t len = 0;
+    unsigned char *text = read_file(path, &len);
+    if (text) {
+        fwrite(text, 1, len, stdout);
+        free(text);
+        return;
+    }
+    puts("\"Moje Pierwsze ABC\" \xc2\xa9 1996 OPTIMUS NEXUS / \xe2\x80\x9eWiT & Luk\xe2\x80\x9d. "
+         "Its content belongs to its owners;\n"
+         "abc-sdl contains none of it and reads your own CD at run time.\n"
+         "abc-sdl is MIT-licensed. This build has no THIRD-PARTY-NOTICES.txt next to\n"
+         "the program (packages include one); see LICENSE and third_party/ in the source.");
+}
+
 static void usage(void)
 {
     puts("Moje Pierwsze ABC - SDL3 re-implementation\n"
@@ -270,6 +290,7 @@ static void usage(void)
          "  --original        turn every port fix off (closest to the 1996 original);\n"
          "                    single fixes: fix.NAME=0|1 in settings.ini\n"
          "  --list-fixes      list the port fixes, their state and evidence, and exit\n"
+         "  --licenses        print the licences and the game-content note, and exit\n"
          "\n"
          "Development:\n"
          "  --start ID        scene to open (default 100 = splash; 1001 = train)\n"
@@ -282,6 +303,7 @@ static void usage(void)
          "                    move X Y, click X Y, down X Y, up X Y, wait MS,\n"
          "                    shot FILE, dump, player X Y, seed N, fix NAME on|off,\n"
          "                    tap X Y, tdown X Y, tmove X Y, tup (touch input);\n"
+         "                    stall MS (one slow frame: the clock jumps MS);\n"
          "                    time is virtual\n"
          "                    (wait advances it without sleeping), seed fixed at 1\n"
          "  --help            this text\n"
@@ -345,6 +367,9 @@ static bool parse_args(int argc, char **argv, Options *o)
                 if (strcmp(argv[k], "--original") == 0)
                     fixes_original_profile();
             fixes_list();
+            exit(0);
+        } else if (strcmp(a, "--licenses") == 0) {
+            print_notices();
             exit(0);
         } else if (strcmp(a, "--choose-data") == 0) {
             o->choose_data = true;
@@ -439,7 +464,7 @@ static bool save_png(SDL_Renderer *r, const char *path)
     SDL_DestroySurface(surf);
     if (!conv)
         return false;
-    bool ok = IMG_SavePNG(conv, path);
+    bool ok = SDL_SavePNG(conv, path);
     SDL_DestroySurface(conv);
     return ok;
 }
@@ -570,6 +595,18 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
                     goto done;
                 }
             }
+        } else if (strcmp(op, "stall") == 0) {
+            /* One slow frame: the clock moves N ms in a single step. */
+            if (sscanf(p, "%*s %d", &ms) != 1 || ms < 0)
+                SCRIPT_ERROR("stall needs milliseconds");
+            clock_advance((uint64_t)ms);
+            touch_update(&touch, s);
+            scene_update(s, 0.1f);
+            audio_tick();
+            if (script_navigate(r, root, addon, &s, &id) < 0) {
+                rc = 0;
+                goto done;
+            }
         } else if (strcmp(op, "fix") == 0) {
             char fname[64] = {0}, fstate[8] = {0};
             if (sscanf(p, "%*s %63s %7s", fname, fstate) != 2 ||
@@ -605,10 +642,11 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
                 SCRIPT_ERROR("player needs X Y");
             scene_set_player(s, x, y);
         } else if (strcmp(op, "dump") == 0) {
-            printf("scene=%d found=%d target=%d sel=%d complete=%d player=%d,%d video=%d request=%d scroll=%d\n",
+            printf("scene=%d found=%d target=%d sel=%d complete=%d player=%d,%d video=%d request=%d scroll=%d clip=%.0f\n",
                    s->id, s->found_count, s->target_count, s->selected_idx,
                    (int)s->complete, s->player_x, s->player_y, s->video ? 1 : 0,
-                   s->request_pending ? s->request_id : 0, s->scroll);
+                   s->request_pending ? s->request_id : 0, s->scroll,
+                   video_clip_time(s->video));
         } else if (strcmp(op, "scene") == 0) {
             if (sscanf(p, "%*s %d", &x) != 1)
                 SCRIPT_ERROR("scene needs an id");
@@ -674,6 +712,8 @@ static void app_back(Scene **ps, int *scene_id, int *hist_n, int *history,
     Scene *s = *ps;
     if (g_paused) {
         g_paused = false;
+        if (s && s->video)
+            video_set_paused(s->video, false, clock_ms());
         if (g_sound_on)
             audio_music_resume();
         return;
@@ -720,18 +760,19 @@ static void enter_pause(Scene *scene)
         modules_save_train_scroll(scene);
     audio_music_pause();
     audio_stop_all();
-    if (scene && scene->video) {
-        video_close(scene->video);
-        scene->video = NULL;
-    }
+    /* A clip freezes with its soundtrack and continues on return (R4). */
+    if (scene && scene->video)
+        video_set_paused(scene->video, true, clock_ms());
 }
 
-static void leave_pause(void)
+static void leave_pause(Scene *scene)
 {
     if (!g_paused)
         return;
     log_info("pause left");
     g_paused = false;
+    if (scene && scene->video)
+        video_set_paused(scene->video, false, clock_ms());
     if (g_sound_on)
         audio_music_resume();
 }
@@ -1068,7 +1109,7 @@ int main(int argc, char **argv)
             if (!g_paused)
                 enter_pause(scene);
         } else if (!g_background && g_paused) {
-            leave_pause();
+            leave_pause(scene);
         }
         if (!g_paused) {
             touch_update(&touch, scene);

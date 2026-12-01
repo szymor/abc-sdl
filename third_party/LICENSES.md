@@ -1,78 +1,18 @@
 # Third-party licences
 
-abc-sdl's own code is MIT (see `../LICENSE`).  These parts come from other
-projects and keep their own licences.
+abc-sdl's own code is MIT (see `../LICENSE`). Every package carries a
+`THIRD-PARTY-NOTICES.txt` written by `tools/make_notices.py` (REPAIR_PLAN R9),
+which `abc-sdl --licenses` prints and the Android setup screen shows. It holds:
 
-## ymfm
+| Part | Where | Licence | Text |
+|---|---|---|---|
+| ymfm (Yamaha FM emulator, Aaron Giles) | compiled into the program | BSD-3-Clause | `ymfm/LICENSE` |
+| Freedoom GENMIDI instrument bank | `src/genmidi_freedoom.h` (from Freedoom's `lumps/genmidi` by `tools/make_genmidi.py`) | BSD-3-Clause | `licenses/freedoom-genmidi.txt` |
+| Igloo photo (Maurizio Ceol) | `addon/IGLO/igloo.bmp` | CC-BY-3.0 | `licenses/igloo-photo.txt` |
+| FFmpeg, decode-only (Windows DLLs, linked statically on Android) | built by `tools/build-ffmpeg-windows.sh` / `tools/ndk-build-ffmpeg.sh` with the settings in `tools/ffmpeg-config.sh` | LGPL-2.1-or-later | version, configure line and `COPYING.LGPLv2.1` recorded by the build |
+| SDL3, SDL3_mixer and, on Windows, every MinGW DLL they need | Windows zip, Android APK | Zlib and others | gathered by CI from the MSYS2 packages and SDL's Android archives |
 
-`third_party/ymfm/` -- Yamaha FM emulator by Aaron Giles.
-
-```
-BSD 3-Clause License
-
-Copyright (c) 2021, Aaron Giles
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its
-   contributors may be used to endorse or promote products derived from
-   this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-## Freedoom GENMIDI
-
-`src/genmidi_freedoom.h` -- FM instrument bank, generated from Freedoom's
-`lumps/genmidi` by `tools/make_genmidi.py`.
-
-```
-Copyright © 2001-2024
-Contributors to the Freedoom project.  All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-  * Redistributions of source code must retain the above copyright
-    notice, this list of conditions and the following disclaimer.
-  * Redistributions in binary form must reproduce the above copyright
-    notice, this list of conditions and the following disclaimer in the
-    documentation and/or other materials provided with the distribution.
-  * Neither the name of the Freedoom project nor the names of its
-    contributors may be used to endorse or promote products derived from
-    this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS “AS
-IS” AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-For a list of contributors to the Freedoom project, see the file
-CREDITS.
-```
+The Linux package uses SDL3, SDL3_mixer and FFmpeg from the system and ships
+none of them. `tools/check_package.py` fails a CI build when a package holds a
+file outside its allowlist, an addon file without an entry in
+`../addon/README.md`, or a library the notices do not name.

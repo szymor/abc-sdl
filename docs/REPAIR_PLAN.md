@@ -240,6 +240,25 @@ cursors (`TLoadCursors` 1008:3355 with `OdNumeru`; the control under the pointer
 cursor). R3 is done; what remains unverified is listed in PLAN.md.
 
 ### R4 — Video on the audio clock
+
+*Status 2026-12-01: done.* `src/avclock.c` keeps each clip's clock. While the soundtrack plays,
+clip time is the audio heard: the SDL_mixer track's position (`MIX_GetTrackPlaybackPosition`,
+so D3's fallback to a plain `SDL_AudioStream` was not needed) minus one device buffer of output
+latency. The game clock moves it on between mixer steps, by at most that latency. After the sound
+drains, or for a silent clip, it continues on the game clock. Pause freezes it, and it never runs
+backwards. `src/video.c` decodes every frame in order (Cinepak frames are deltas, so the picture
+state skips none) and shows the newest frame that is due, so a late tick catches up instead of
+drifting. A clip ends at its stream length and not before its soundtrack. 96 of the 113 photo clips
+(`*_2.AVI`) hold their pictures through AVI null frames: 16_2.AVI has pictures at 0 and 5 s of
+10 s, and the old player stopped it at 6 s. Every `TEkran` is 320×240 and the credits clip is
+640×480, so clips are drawn 1:1, with nearest scaling (and a point-sampled pixel conversion)
+otherwise. The port pause (Android background, audio focus) now freezes a clip with its
+soundtrack instead of closing it. Scripts run the clip clock on the virtual clock, so runs repeat
+exactly. Checks: `abc-tool unit` (clock cases: buffer steps, audio stall, slow frame, audio
+ahead, drain, pause); in `tests/run.sh` a scripted TV clip with a 700 ms `stall` shows exactly
+ffmpeg's frame (`framemd5`) for the clip time at three points. That check fails with the old
+one-frame-per-tick catch-up. Played on a real device, the picture stayed within about 20 ms of
+the sound.
 Derive the current frame from audio actually played (`submitted − queued − latency`), continue on
 wall time after audio drains, pause freezes the clock; never skip frames in picture state. Use
 nearest scaling, or native size if the `TEkran` rect equals the clip size.
@@ -323,7 +342,7 @@ Split the CMake build into a headless `abc_core` library (util, dfm, NE resource
 readers) and the player; add `abc-tool` with `dump-scene`, `dump-bmp`, `dump-cursor`,
 `self-test`. Emit a canonical DFM dump from both `dfm.c` and `abc-re/tools/dfm.py` and `cmp` over all
 294 scenes; BMP pixels vs Pillow. Make readers fail with a message on truncation (no silent
-clamp). *Stack note (D3 decided, see §0):* the code uses SDL3_image only for `IMG_SavePNG`; core SDL
+clamp). *Stack note (D3 decided, see §0):* the code used SDL3_image only for `IMG_SavePNG` (removed in R9); core SDL
 `SDL_LoadBMP` does the decoding. SDL3_mixer is used throughout for one-shots, speech/SFX tracks and
 the video soundtrack, and is not a guideline violation. FluidSynth goes away with D6. The only
 changes the guidelines require are: an indexed framebuffer (core SDL `SDL_LoadBMP` already returns
@@ -382,6 +401,30 @@ First run: 16 of 18 screens pixel-identical; findings:
 - Test-suite fix: `tests/run.sh` follows symlinks when locating files in `DATA`.
 
 ### R9 — Packaging and licences
+
+*Status 2026-12-01: done in the repository; the Windows FFmpeg build, the Android notices task
+and the package checks first run in CI on the next push (no Android SDK here, and FFmpeg's
+configure is downloaded code, not run locally).*
+- SDL3_image is gone (D3): the PNG export uses `SDL_SavePNG`, so SDL 3.4 is the minimum.
+- `tools/ffmpeg-config.sh` holds one FFmpeg version and one decode-only feature set (AVI demuxer;
+  Cinepak, MS Video 1, Indeo 3, PCM decoders; no external libraries) for Android
+  (`tools/ndk-build-ffmpeg.sh`, static) and Windows (`tools/build-ffmpeg-windows.sh`, shared
+  DLLs a user can replace). Both record the version and configure line and copy FFmpeg's LGPL
+  text, and refuse `--enable-gpl/version3/nonfree`. The Windows zip no longer ships MSYS2's full
+  FFmpeg with its GPL parts and codec libraries.
+- `tools/make_notices.py` writes each package's `THIRD-PARTY-NOTICES.txt`: the game-content note,
+  the port's MIT licence, ymfm, the Freedoom bank, the igloo photo (CC BY), FFmpeg, and every
+  shipped library with its licence texts. CI gathers those texts from the MSYS2 package that owns
+  each DLL and from SDL's Android archives. The Android build adds a line on the statically linked
+  libc++. Linux lists the system libraries it uses but doesn't ship.
+- Port additions: `abc-sdl --licenses` prints the notices; the Android setup screen has a
+  "Licencje i prawa autorskie" button.
+- `tools/check_package.py` runs on all three packages in CI. It fails on files outside the
+  platform's allowlist, on addon files missing from the repository or from `addon/README.md`'s
+  author/licence table, on a missing content note, and on any `.exe/.dll/.so` the notices don't
+  name. Tested locally on a Linux package, and on a broken one that holds a scene file, an unknown
+  library and an extra addon file.
+- Static SDL on desktop: skipped (owner decision 2026-12-01).
 Add third-party notices (SDL, FFmpeg configuration, synth, SoundFont) and a "content belongs to its
 owners; no game data included" note to every package. Optionally build SDL statically / vendor
 dependencies on desktop to match Android.

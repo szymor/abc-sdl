@@ -19,6 +19,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -119,6 +123,11 @@ public class SetupActivity extends Activity {
         Button remove = button(R.string.setup_remove, v -> confirmRemove());
         root.addView(remove, buttonParams());
 
+        // Port addition (R9): licences of the bundled libraries and the
+        // game-content note, from assets/THIRD-PARTY-NOTICES.txt.
+        Button notices = button(R.string.setup_licenses, v -> showNotices());
+        root.addView(notices, buttonParams());
+
         TextView helpTitle = new TextView(this);
         helpTitle.setText(R.string.setup_help_title);
         helpTitle.setTextSize(17);
@@ -133,6 +142,31 @@ public class SetupActivity extends Activity {
         root.addView(help, matchWrap());
 
         return scroll;
+    }
+
+    private void showNotices() {
+        StringBuilder text = new StringBuilder();
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(
+                getAssets().open("THIRD-PARTY-NOTICES.txt"), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = in.readLine()) != null)
+                text.append(line).append('\n');
+        } catch (IOException e) {
+            text.append(getString(R.string.setup_licenses_missing));
+        }
+        TextView body = new TextView(this);
+        body.setText(text);
+        body.setTextSize(12);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        body.setPadding(dp(16), dp(12), dp(16), dp(12));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.setup_licenses)
+                .setView(scroll)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
     }
 
     private Button button(int text, View.OnClickListener listener) {

@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "avclock.h"
 #include "bmp.h"
 #include "dfm.h"
 #include "fmsynth.h"
@@ -585,6 +586,75 @@ static int cmd_self_test(const char *root)
     return failures || !counts ? 1 : 0;
 }
 
+/* Unit checks that need no disc: the video clip clock (R4). */
+static int unit_fail = 0;
+static void expect_ms(const char *what, double got, double want)
+{
+    if (got < want - 0.001 || got > want + 0.001) {
+        fprintf(stderr, "unit: %s: got %.1f ms, want %.1f ms\n", what, got, want);
+        unit_fail++;
+    }
+}
+
+static int cmd_unit(void)
+{
+    AvClock c;
+
+    /* A silent clip runs on the game clock. */
+    avclock_start(&c, 1000, false);
+    expect_ms("silent start", avclock_time(&c, 1000, -1, 20), 0);
+    expect_ms("silent 500 ms", avclock_time(&c, 1500, -1, 20), 500);
+
+    /* With a soundtrack, clip time is the mixed position minus the latency,
+       moved on by the game clock between mixer steps, never past it. */
+    avclock_start(&c, 0, true);
+    expect_ms("audio not heard yet", avclock_time(&c, 0, 0, 20), 0);
+    expect_ms("first buffer", avclock_time(&c, 20, 20, 20), 0);
+    expect_ms("between steps", avclock_time(&c, 30, 20, 20), 10);
+    expect_ms("step cap", avclock_time(&c, 55, 20, 20), 20);
+    expect_ms("next step", avclock_time(&c, 60, 40, 20), 20);
+    expect_ms("audio stalls: picture waits", avclock_time(&c, 400, 40, 20), 40);
+
+    /* A slow frame: the game clock jumps 500 ms and the audio moved on in
+       the meantime; the clip follows the audio, not a frame counter. */
+    avclock_start(&c, 0, true);
+    avclock_time(&c, 100, 100, 20);
+    expect_ms("after a 500 ms stall", avclock_time(&c, 600, 600, 20), 580);
+
+    /* Audio running faster than the game clock still leads. */
+    expect_ms("audio ahead", avclock_time(&c, 610, 900, 20), 880);
+
+    /* Clip time never goes back, even if the reported position does. */
+    expect_ms("no going back", avclock_time(&c, 620, 500, 20), 880);
+
+    /* The soundtrack drains: the game clock continues from the audio. */
+    avclock_start(&c, 0, true);
+    avclock_time(&c, 1000, 1020, 20);
+    expect_ms("drained", avclock_time(&c, 1300, -1, 20), 1300);
+    expect_ms("stays on game clock", avclock_time(&c, 1400, 5000, 20), 1400);
+
+    /* Pause freezes the clock; resume continues from the same time. */
+    avclock_start(&c, 0, false);
+    avclock_time(&c, 300, -1, 0);
+    avclock_pause(&c, 300);
+    expect_ms("paused", avclock_time(&c, 5000, -1, 0), 300);
+    avclock_resume(&c, 5000);
+    expect_ms("resumed", avclock_time(&c, 5100, -1, 0), 400);
+
+    avclock_start(&c, 0, true);
+    avclock_time(&c, 200, 220, 20);
+    avclock_pause(&c, 200);
+    expect_ms("paused with audio", avclock_time(&c, 9000, 220, 20), 200);
+    avclock_resume(&c, 9000);
+    expect_ms("resumed, audio not moved", avclock_time(&c, 9000, 220, 20), 200);
+    expect_ms("resumed, audio moves", avclock_time(&c, 9020, 240, 20), 220);
+
+    if (unit_fail)
+        return 1;
+    puts("unit: ok");
+    return 0;
+}
+
 static void usage(void)
 {
     fputs("usage: abc-tool dump-scene FILE.FRM\n"
@@ -593,7 +663,8 @@ static void usage(void)
           "       abc-tool dump-cursor ABC.EXE NAME\n"
           "       abc-tool dump-midi FILE.MID\n"
           "       abc-tool render-midi FILE.MID OUT.WAV\n"
-          "       abc-tool self-test DATA (folder or CD image)\n",
+          "       abc-tool self-test DATA (folder or CD image)\n"
+          "       abc-tool unit\n",
           stderr);
 }
 
@@ -611,6 +682,8 @@ int main(int argc, char **argv)
         return cmd_dump_midi(argv[2]);
     if (argc == 4 && strcmp(argv[1], "render-midi") == 0)
         return cmd_render_midi(argv[2], argv[3]);
+    if (argc == 2 && strcmp(argv[1], "unit") == 0)
+        return cmd_unit();
     if (argc == 3 && strcmp(argv[1], "self-test") == 0)
         return cmd_self_test(argv[2]);
     usage();

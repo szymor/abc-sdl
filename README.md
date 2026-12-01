@@ -49,15 +49,16 @@ clicks and returned to the expected word scene.
 Requirements:
 
 * C17 and C++17 compilers (C++ only for the bundled ymfm OPL3 emulator), CMake ≥ 3.20
-* SDL3, SDL3_image, SDL3_mixer
+* SDL3 (3.4 or newer), SDL3_mixer
 * FFmpeg development libraries (libavformat/avcodec/swscale/swresample) for AVI
 * Nothing extra for music: the OPL3 emulator (ymfm) and the FM instrument bank
-  (Freedoom GENMIDI) are bundled, see [`third_party/LICENSES.md`](third_party/LICENSES.md)
+  (Freedoom GENMIDI) are bundled, see [`third_party/LICENSES.md`](third_party/LICENSES.md);
+  `abc-sdl --licenses` prints the notices of a package
 
 On Arch:
 
 ```bash
-sudo pacman -S base-devel cmake sdl3 sdl3_image sdl3_mixer ffmpeg
+sudo pacman -S base-devel cmake sdl3 sdl3_mixer ffmpeg
 ```
 
 Build:
@@ -145,6 +146,14 @@ Every push to `master` (or a manual workflow run) builds:
 * Windows x86_64 (MSYS2/MinGW) — `abc-sdl-windows-x86_64.zip`
 * Android release APK (arm64-v8a + x86_64) — `abc-sdl-android-release.apk`
 
+The Windows zip carries a decode-only, LGPL-only FFmpeg built from source
+(`tools/build-ffmpeg-windows.sh`, same settings as Android's in
+`tools/ffmpeg-config.sh`) as replaceable DLLs. Each package has a generated
+`THIRD-PARTY-NOTICES.txt` (`tools/make_notices.py`: licences of everything
+shipped, FFmpeg's configure line, and the game-content note), and
+`tools/check_package.py` fails the build if a package holds a file outside its
+allowlist or a library the notices don't name.
+
 The artifacts are attached to the GitHub Actions run. A successful run also
 replaces the rolling release tagged
 [`latest`](https://github.com/szymor/abc-sdl/releases/tag/latest), so its three
@@ -198,8 +207,9 @@ src/audio.c     WAV cache/one-shots, MIDI playlists
 src/midi.c      Standard MIDI File reader (tracks merged, tempo map applied)
 src/fmsynth.c   General MIDI on OPL3: GENMIDI patches, voices, song player
 src/opl.cpp     C wrapper around the bundled ymfm YMF262 emulator
-third_party/    ymfm (BSD-3) and the licence notices of bundled code
+third_party/    ymfm (BSD-3), licence texts of bundled parts (licenses/), index
 src/video.c     AVI demux/decode (FFmpeg), frame timing, audio extraction
+src/avclock.c   clip clock: follows the soundtrack heard, pause, drain
 src/font.c      tiny 5×7 bitmap font for placeholders and toasts
 src/util.c      file loading, case-insensitive Windows path resolution
 src/ne.c        Win16 NE resource reader (cursors from the user's ABC.EXE)
@@ -377,8 +387,10 @@ turns off a single one:
   wrong-answer buzz mix over speech. A crayon speaks its hover cue when it has
   finished rising (`TWysunBMP` 1008:387d: `_Skok` px per 55 ms tick), not when
   the pointer arrives. MIDI music runs independently.
-* **Video/audio:** video frames are scheduled by PTS so long clips stay in
-  sync with their audio; leaving a scene or closing a video stops its sound.
+* **Video/audio:** the picture follows the soundtrack actually heard (R4,
+  `src/avclock.c`), and a clip lasts its full stream length (photo clips hold
+  their pictures through null frames); leaving a scene or closing a video
+  stops its sound.
   TV and credits videos stop the background MIDI playlist; when a TV clip
   ends, a new random track starts (the original's `PlayRandom`); dismissing
   a clip with ESC (a port addition) resumes the interrupted track. While a video is active its soundtrack is exclusive:
@@ -519,12 +531,16 @@ Set `ABC_DEBUG=1` for component-draw, palette and train-box diagnostics.
 
 ## Video playback
 
-AVI clips are demuxed and decoded with FFmpeg. Video frames are scaled into
-the scene's `TEkran` rectangle (320×240 in the original layout); the credits
+AVI clips are demuxed and decoded with FFmpeg. Video frames are drawn 1:1 into
+the scene's `TEkran` rectangle (320×240, the clip size; nearest scaling for any
+other size); the credits
 clip (`AUTORZY.AVI`) plays full-screen from the train hub's rabbit. The
 stream's audio is decoded once to 44.1 kHz stereo PCM and played through the
-same mixer as the WAV one-shots. Frame presentation is driven by the stream's
-PTS (not a fixed frame counter), so long clips remain in sync; closing the
+same mixer as the WAV one-shots. Clip time is the soundtrack's played
+position minus the output latency, continuing on the game clock once the sound
+has drained; every frame is decoded in order and the newest due frame is shown,
+so a slow frame catches up instead of drifting. Pausing (Android background)
+freezes clip and sound. Scripts use the virtual clock instead; closing the
 video or changing scenes stops its audio. TV and credits clips pause the
 scene's MIDI playlist while they play and resume it afterwards. When FFmpeg is
 unavailable at build time the old placeholder card is used instead.

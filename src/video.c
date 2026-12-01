@@ -1,5 +1,6 @@
 #include "video.h"
 #include "audio.h"
+#include "avclock.h"
 #include "clock.h"
 #include "util.h"
 
@@ -21,25 +22,29 @@ struct VideoPlayer {
     AVFormatContext *fmt;
     AVCodecContext *vctx;
     int vstream;
-    AVFrame *frame;
+    AVFrame *frame;      /* the frame on screen */
+    AVFrame *pending;    /* the next frame, decoded ahead */
     AVFrame *rgba;
     struct SwsContext *sws;
     bool eof;
     bool sent_flush;
-    double fps;
+    bool have_pending;
+    double pending_pts_ms;
+    double shown_pts_ms;
+    double frame_ms;     /* nominal frame duration (last frame, missing PTS) */
     double time_base;
     int64_t first_pts;
-    double frame_pts_ms;
-    uint64_t start_ms;
-    uint64_t next_ms;
-    uint64_t frame_ms;
+    double last_pts_ms;
+    double end_ms;       /* stream length: AVI null frames hold the picture */
 #endif
     SDL_Texture *tex;
+    AvClock clock;
     bool still;          /* video_open_still: no decoder, fixed duration */
-    uint64_t still_end_ms;
+    double still_ms;
     int width, height;
     bool finished;
     bool has_audio;
+    bool audio_clock;    /* clip time follows the soundtrack */
     MIX_Audio *audio;
 };
 
@@ -267,58 +272,70 @@ static MIX_Audio *decode_audio(AVFormatContext *fmt)
     return a;
 }
 
-static bool decode_next(VideoPlayer *v)
+/* Decode the next video frame into `out` with its presentation time.
+   Every frame is decoded, in order: Cinepak frames are deltas on the
+   previous picture, so none can be skipped (R4). */
+static bool decode_frame(VideoPlayer *v, AVFrame *out, double *pts_ms)
 {
     if (v->eof)
         return false;
     AVPacket *pkt = av_packet_alloc();
     if (!pkt)
         return false;
-    for (;;) {
+    bool got = false;
+    while (!got) {
+        if (avcodec_receive_frame(v->vctx, out) == 0) {
+            got = true;
+            break;
+        }
+        if (v->sent_flush) {
+            v->eof = true;
+            break;
+        }
         int ret = av_read_frame(v->fmt, pkt);
         if (ret < 0) {
-            if (!v->sent_flush) {
-                avcodec_send_packet(v->vctx, NULL);
-                v->sent_flush = true;
-            }
-            int got = avcodec_receive_frame(v->vctx, v->frame);
-            av_packet_free(&pkt);
-            if (got == 0) {
-                v->eof = true; /* last frame, will finish on next tick */
-                goto convert;
-            }
-            v->eof = true;
-            return false;
-        }
-        if (pkt->stream_index != v->vstream) {
-            av_packet_unref(pkt);
+            avcodec_send_packet(v->vctx, NULL);
+            v->sent_flush = true;
             continue;
         }
-        avcodec_send_packet(v->vctx, pkt);
+        if (pkt->stream_index == v->vstream)
+            avcodec_send_packet(v->vctx, pkt);
         av_packet_unref(pkt);
-        if (avcodec_receive_frame(v->vctx, v->frame) == 0) {
-            av_packet_free(&pkt);
-            goto convert;
-        }
     }
-convert:
-    {
-        int64_t pts = v->frame->best_effort_timestamp;
-        if (pts == AV_NOPTS_VALUE)
-            pts = v->frame->pts;
-        if (pts != AV_NOPTS_VALUE && v->time_base > 0.0) {
-            if (v->first_pts == AV_NOPTS_VALUE)
-                v->first_pts = pts;
-            v->frame_pts_ms = (double)(pts - v->first_pts) * 1000.0 * v->time_base;
-        } else {
-            v->frame_pts_ms += (double)v->frame_ms;
-        }
+    av_packet_free(&pkt);
+    if (!got)
+        return false;
+    int64_t pts = out->best_effort_timestamp;
+    if (pts == AV_NOPTS_VALUE)
+        pts = out->pts;
+    if (pts != AV_NOPTS_VALUE && v->time_base > 0.0) {
+        if (v->first_pts == AV_NOPTS_VALUE)
+            v->first_pts = pts;
+        *pts_ms = (double)(pts - v->first_pts) * 1000.0 * v->time_base;
+    } else {
+        *pts_ms = v->first_pts == AV_NOPTS_VALUE && v->last_pts_ms < 0.0
+                      ? 0.0 : v->last_pts_ms + v->frame_ms;
+        if (v->first_pts == AV_NOPTS_VALUE)
+            v->first_pts = 0;
     }
+    v->last_pts_ms = *pts_ms;
+    return true;
+}
+
+/* Put the pending frame on screen and decode the one after it. */
+static void advance_frame(VideoPlayer *v)
+{
+    av_frame_unref(v->frame);
+    av_frame_move_ref(v->frame, v->pending);
+    v->shown_pts_ms = v->pending_pts_ms;
+    v->have_pending = decode_frame(v, v->pending, &v->pending_pts_ms);
+}
+
+static void upload_frame(VideoPlayer *v)
+{
     sws_scale(v->sws, (const uint8_t *const *)v->frame->data, v->frame->linesize,
               0, v->vctx->height, v->rgba->data, v->rgba->linesize);
     SDL_UpdateTexture(v->tex, NULL, v->rgba->data[0], v->rgba->linesize[0]);
-    av_frame_unref(v->frame);
-    return true;
 }
 
 #endif /* HAVE_FFMPEG */
@@ -358,9 +375,11 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
         return NULL;
     }
     AVFrame *frame = av_frame_alloc();
+    AVFrame *pending = av_frame_alloc();
     AVFrame *rgba = av_frame_alloc();
-    if (!frame || !rgba) {
+    if (!frame || !pending || !rgba) {
         av_frame_free(&frame);
+        av_frame_free(&pending);
         av_frame_free(&rgba);
         avcodec_free_context(&vctx);
         close_input(&fmt);
@@ -372,16 +391,18 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
     rgba->height = h;
     if (av_frame_get_buffer(rgba, 0) < 0) {
         av_frame_free(&frame);
+        av_frame_free(&pending);
         av_frame_free(&rgba);
         avcodec_free_context(&vctx);
         close_input(&fmt);
         return NULL;
     }
     struct SwsContext *sws = sws_getContext(w, h, vctx->pix_fmt, w, h,
-                                            AV_PIX_FMT_RGBA, SWS_BILINEAR,
+                                            AV_PIX_FMT_RGBA, SWS_POINT,
                                             NULL, NULL, NULL);
     if (!sws) {
         av_frame_free(&frame);
+        av_frame_free(&pending);
         av_frame_free(&rgba);
         avcodec_free_context(&vctx);
         close_input(&fmt);
@@ -392,19 +413,22 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
     v->vctx = vctx;
     v->vstream = vstream;
     v->frame = frame;
+    v->pending = pending;
     v->rgba = rgba;
     v->sws = sws;
     v->width = w;
     v->height = h;
-    v->fps = av_q2d(av_guess_frame_rate(fmt, st, NULL));
-    if (v->fps < 1.0 || v->fps > 60.0)
-        v->fps = 15.0;
-    v->frame_ms = (uint64_t)(1000.0 / v->fps + 0.5);
-    if (v->frame_ms < 40)
-        v->frame_ms = 40;
+    double fps = av_q2d(av_guess_frame_rate(fmt, st, NULL));
+    if (fps <= 0.0 || fps > 60.0)
+        fps = 15.0;
+    v->frame_ms = 1000.0 / fps;
     v->time_base = av_q2d(st->time_base);
     v->first_pts = AV_NOPTS_VALUE;
-    v->frame_pts_ms = 0.0;
+    v->last_pts_ms = -1.0;
+    if (st->duration != AV_NOPTS_VALUE && st->duration > 0 && v->time_base > 0.0)
+        v->end_ms = (double)st->duration * 1000.0 * v->time_base;
+    else if (st->nb_frames > 0)
+        v->end_ms = (double)st->nb_frames * v->frame_ms;
 
     v->audio = decode_audio(fmt);
     v->has_audio = v->audio != NULL;
@@ -422,18 +446,24 @@ VideoPlayer *video_open(SDL_Renderer *renderer, const char *path)
         video_close(v);
         return NULL;
     }
-    SDL_SetTextureScaleMode(v->tex, SDL_SCALEMODE_LINEAR);
-    if (!decode_next(v)) {
+    /* Every TEkran is 320x240 and the credits clip 640x480, the clip sizes,
+       so clips are drawn 1:1; anything else scales by nearest pixel (R4). */
+    SDL_SetTextureScaleMode(v->tex, SDL_SCALEMODE_NEAREST);
+    v->have_pending = decode_frame(v, v->pending, &v->pending_pts_ms);
+    if (!v->have_pending) {
         log_warn("video: cannot decode first frame of %s", path);
         video_close(v);
         return NULL;
     }
-    /* Start the audio and the video clock together.  Subsequent frames are
-       scheduled by their PTS, not by a fixed frame counter, so long clips do
-       not drift away from the audio. */
-    v->start_ms = clock_ms();
+    advance_frame(v);
+    upload_frame(v);
+    /* Start the soundtrack and the clip clock together; from here on the
+       picture follows the audio heard (src/avclock.h). */
     audio_play_video(v->audio, 1.0f);
-    v->next_ms = v->start_ms + v->frame_ms;
+    /* Scripts run on the virtual clock (R7): there it stands in for the
+       audio clock, so runs stay repeatable whatever the sound device does. */
+    v->audio_clock = v->has_audio && !clock_is_virtual();
+    avclock_start(&v->clock, clock_ms(), v->audio_clock);
     return v;
 #else
     (void)renderer;
@@ -456,7 +486,8 @@ VideoPlayer *video_open_still(SDL_Renderer *renderer, SDL_Surface *picture,
     v->still = true;
     v->width = picture->w;
     v->height = picture->h;
-    v->still_end_ms = clock_ms() + duration_ms;
+    v->still_ms = (double)duration_ms;
+    avclock_start(&v->clock, clock_ms(), false);
     /* Same audio handover as a real clip: stop one-shots and any previous
        video soundtrack; the still itself is silent. */
     audio_play_video(NULL, 1.0f);
@@ -521,33 +552,65 @@ done:
 
 bool video_tick(VideoPlayer *v, uint64_t now_ms)
 {
-    if (v && v->still) {
-        if (now_ms >= v->still_end_ms)
+    if (!v || v->finished)
+        return false;
+    if (v->still) {
+        if (avclock_time(&v->clock, now_ms, -1, 0) >= v->still_ms)
             v->finished = true;
         return !v->finished;
     }
 #ifdef HAVE_FFMPEG
-    if (!v || v->finished)
-        return false;
-    if (now_ms < v->next_ms)
-        return true;
-    if (!decode_next(v)) {
-        log_info("video: end/failed at %.0f ms", v->frame_pts_ms);
-        v->finished = true;
-        return false;
+    double t = avclock_time(&v->clock, now_ms,
+                            v->audio_clock ? audio_video_position_ms() : -1,
+                            audio_output_latency_ms());
+    /* Show the newest frame that is due; a late tick decodes the frames in
+       between without drawing them, so the picture catches up with the
+       sound instead of drifting behind it. */
+    bool changed = false;
+    while (v->have_pending && v->pending_pts_ms <= t) {
+        advance_frame(v);
+        changed = true;
     }
-    v->next_ms = v->start_ms + (uint64_t)(v->frame_pts_ms + (double)v->frame_ms);
-    if (v->next_ms < now_ms)
-        v->next_ms = now_ms;
-    if (getenv("ABC_DEBUG"))
-        fprintf(stderr, "video frame %.0f ms, wall %.0f ms\n",
-                v->frame_pts_ms, (double)(now_ms - v->start_ms));
-    return true;
+    if (changed) {
+        upload_frame(v);
+        if (getenv("ABC_DEBUG"))
+            fprintf(stderr, "video frame %.0f ms at clip time %.0f ms\n",
+                    v->shown_pts_ms, t);
+    }
+    /* The clip ends with its stream length (photo clips such as 16_2.AVI
+       are 10 frames long with pictures only at 0 and 5 s; the rest are
+       null frames that keep the picture), and not before its soundtrack. */
+    double end = v->shown_pts_ms + v->frame_ms;
+    if (v->end_ms > end)
+        end = v->end_ms;
+    if (!v->have_pending && t >= end && !v->clock.follow_audio) {
+        log_info("video: end at %.0f ms", t);
+        v->finished = true;
+    }
+    return !v->finished;
 #else
-    (void)v;
-    (void)now_ms;
     return false;
 #endif
+}
+
+void video_set_paused(VideoPlayer *v, bool paused, uint64_t now_ms)
+{
+    if (!v || v->clock.paused == paused)
+        return;
+    if (paused) {
+        avclock_pause(&v->clock, now_ms);
+        if (v->has_audio)
+            audio_pause_video(true);
+    } else {
+        if (v->has_audio)
+            audio_pause_video(false);
+        avclock_resume(&v->clock, now_ms);
+    }
+}
+
+double video_clip_time(const VideoPlayer *v)
+{
+    return v ? v->clock.last_t : 0.0;
 }
 
 void video_render(VideoPlayer *v, SDL_Renderer *r, SDL_Rect dst)
@@ -575,6 +638,8 @@ void video_close(VideoPlayer *v)
         sws_freeContext(v->sws);
     if (v->frame)
         av_frame_free(&v->frame);
+    if (v->pending)
+        av_frame_free(&v->pending);
     if (v->rgba)
         av_frame_free(&v->rgba);
     if (v->vctx)

@@ -20,7 +20,7 @@ from the user's own `abc/` folder at run time.
 * JDK 17
 * CMake 3.22.1 (installed in the SDK)
 * Gradle wrapper 8.12 (already in `android/`)
-* SDL3 3.4.18, SDL3_image 3.4.8, SDL3_mixer 3.2.4 Android AARs
+* SDL3 3.4.18, SDL3_mixer 3.2.4 Android AARs, with their licence texts
 
 The AARs are downloaded by:
 
@@ -42,8 +42,9 @@ NDK=$ANDROID_HOME/ndk/28.2.13676358 tools/ndk-build-ffmpeg.sh
 NDK=$ANDROID_HOME/ndk/28.2.13676358 tools/ndk-build-ffmpeg.sh arm64-v8a
 ```
 
-The script downloads FFmpeg 7.1.5 if necessary and writes static libraries to
-`third_party/ffmpeg/<abi>/`.  If those libraries are absent, CMake simply
+The script downloads FFmpeg (version and feature set: `tools/ffmpeg-config.sh`,
+shared with the Windows build) if necessary and writes static libraries to
+`third_party/ffmpeg/<abi>/`, with a build record in `share/` for the notices.  If those libraries are absent, CMake simply
 builds without video support and the existing placeholder card is used.
 
 The build is LGPL-2.1-or-later (no GPL/non-free components, no encoders).
@@ -137,8 +138,14 @@ Useful scene IDs: `1001` train, `2001` letter A, `3016` CYMBALKI word,
 Android plays the disc's `.MID` files with the same built-in OPL3 FM synth as
 the desktop builds (ymfm emulator and Freedoom GENMIDI instruments, compiled
 into `libmain.so`; no SoundFont or extra download).  Pre-rendered OGGs are no
-longer used: they were derivatives of the original music.  The licence
-notices of the bundled code are packed into the APK under `assets/licenses/`.
+longer used: they were derivatives of the original music.  The APK carries
+`assets/THIRD-PARTY-NOTICES.txt`, written at build time by
+`tools/make_notices.py` (the gradle task `makeNotices`, which needs
+`python3`): the port's licence, the content note, ymfm, Freedoom, the igloo
+photo, FFmpeg's version and configure line per ABI, and the licence texts that
+`tools/fetch_android_deps.sh` keeps from SDL's archives
+(`android/app/libs/licenses/`).  The setup screen's "Licencje i prawa
+autorskie" button shows it.
 
 ## UI and touch controls
 
@@ -162,8 +169,9 @@ notices of the bundled code are packed into the APK under `assets/licenses/`.
   tested on the desktop too (`tests/run.sh`, "touch mapping").
 * Android Back/gesture: closes overlays, then goes back, then requires a second
   back within 2 seconds to exit.
-* Backgrounding pauses music and the game; returning to the foreground resumes
-  automatically, with no pause panel.
+* Backgrounding pauses music and the game; a playing clip freezes with its
+  soundtrack. Returning to the foreground resumes automatically, with no pause
+  panel.
 * Exported pictures (`kPrint`) are saved to the Pictures collection
   (`Pictures/Moje Pierwsze ABC`) on Android 10+.
 

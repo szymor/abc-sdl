@@ -36,6 +36,7 @@ set(ABC_CORE_SOURCES
   src/wav.c
   src/midi.c
   src/rng.c
+  src/avclock.c
   src/fmsynth.c
   src/opl.cpp
   third_party/ymfm/ymfm_opl.cpp
@@ -83,8 +84,7 @@ set(ABC_SOURCES
 )
 
 if(ANDROID)
-  find_package(SDL3 REQUIRED CONFIG)
-  find_package(SDL3_image REQUIRED CONFIG)
+  find_package(SDL3 3.4 REQUIRED CONFIG)   # 3.4: SDL_SavePNG
   find_package(SDL3_mixer REQUIRED CONFIG)
 
   add_library(main SHARED ${ABC_SOURCES})
@@ -93,7 +93,6 @@ if(ANDROID)
   target_link_libraries(main PRIVATE
     abc_core
     SDL3::SDL3
-    SDL3_image::SDL3_image
     SDL3_mixer::SDL3_mixer
     android
     log
@@ -118,8 +117,7 @@ if(ANDROID)
   endif()
 else()
   find_package(PkgConfig REQUIRED)
-  pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
-  pkg_check_modules(SDL3_IMAGE REQUIRED IMPORTED_TARGET sdl3-image)
+  pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3>=3.4)   # 3.4: SDL_SavePNG
   pkg_check_modules(SDL3_MIXER REQUIRED IMPORTED_TARGET sdl3-mixer)
   pkg_check_modules(FFMPEG IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
 
@@ -128,7 +126,6 @@ else()
   target_link_libraries(abc-sdl PRIVATE
     abc_core
     PkgConfig::SDL3
-    PkgConfig::SDL3_IMAGE
     PkgConfig::SDL3_MIXER
     m
   )

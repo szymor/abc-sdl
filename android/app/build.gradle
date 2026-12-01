@@ -78,18 +78,32 @@ tasks.register('syncAddonAssets', Copy) {
     exclude 'README.md'
 }
 
-// Licence notices travel inside the APK (assets/licenses/): MIT for the port,
-// BSD for the bundled ymfm emulator and Freedoom instrument bank.
-tasks.register('syncLicenseAssets', Copy) {
-    from(file('../../LICENSE')) { rename { 'LICENSE.txt' } }
-    from(file('../../third_party/LICENSES.md')) { rename { 'THIRD-PARTY-LICENSES.md' } }
-    into layout.buildDirectory.dir('generated/addon-assets/licenses')
+// THIRD-PARTY-NOTICES.txt travels inside the APK (R9): the port's licence,
+// the content note, ymfm, Freedoom, the igloo photo, FFmpeg (version and
+// configure line of each ABI's build) and the SDL archives' licence texts
+// kept by tools/fetch_android_deps.sh.  The setup screen shows it.
+def repoRoot = file('../..')
+def noticesFile = layout.buildDirectory.file('generated/addon-assets/THIRD-PARTY-NOTICES.txt')
+tasks.register('makeNotices', Exec) {
+    def cmd = ['python3', new File(repoRoot, 'tools/make_notices.py').path,
+               '--platform', 'android',
+               '--out', noticesFile.get().asFile.path,
+               '--components', file('libs/licenses').path]
+    ['arm64-v8a', 'x86_64'].each { abi ->
+        def prefix = new File(repoRoot, "third_party/ffmpeg/${abi}")
+        if (new File(prefix, 'lib/libavcodec.a').exists()) {
+            if (!new File(prefix, 'share/abc-ffmpeg.txt').exists())
+                throw new GradleException("FFmpeg for ${abi} has no build record; rerun tools/ndk-build-ffmpeg.sh")
+            cmd += ['--ffmpeg', prefix.path]
+        }
+    }
+    commandLine cmd
+    doFirst { noticesFile.get().asFile.parentFile.mkdirs() }
 }
 
-tasks.named('preBuild').configure { dependsOn 'syncAddonAssets', 'syncLicenseAssets' }
+tasks.named('preBuild').configure { dependsOn 'syncAddonAssets', 'makeNotices' }
 
 dependencies {
     implementation files('libs/SDL3-3.4.18.aar')
-    implementation files('libs/SDL3_image-3.4.8.aar')
     implementation files('libs/SDL3_mixer-3.2.4.aar')
 }

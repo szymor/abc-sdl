@@ -33,7 +33,7 @@ public class AbcActivity extends SDLActivity {
 
     @Override
     protected String[] getLibraries() {
-        return new String[]{"SDL3", "SDL3_image", "SDL3_mixer", "main"};
+        return new String[]{"SDL3", "SDL3_mixer", "main"};
     }
 
     @Override

@@ -3,6 +3,7 @@
 
 #include <SDL3_mixer/SDL_mixer.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 bool audio_init(void);
 void audio_shutdown(void);
@@ -15,6 +16,12 @@ void audio_play(MIX_Audio *a, float gain);      /* speech: stops previous speech
 void audio_play_sfx(MIX_Audio *a, float gain);  /* SFX: may overlap speech */
 void audio_play_video(MIX_Audio *a, float gain);/* exclusive video soundtrack */
 void audio_stop_video(void);
+/* Video clock source (R4): the soundtrack's mixed position in ms, or -1
+   when no soundtrack is playing or paused; the output latency to subtract;
+   pause/resume of the soundtrack. */
+int64_t audio_video_position_ms(void);
+int audio_output_latency_ms(void);
+void audio_pause_video(bool paused);
 void audio_stop_all(void);
 
 /* Background MIDI playlist. Stops the previous one if the signature differs.

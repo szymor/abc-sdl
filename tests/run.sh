@@ -1117,4 +1117,83 @@ else
     echo "   TV music test skipped/failed" >&2
 fi
 
+echo "== video timing (R4)"
+"$TOOL" unit
+# Clip time is the audio heard (abc-tool unit checks that clock); scripts
+# run it on the virtual clock.  A slow frame (stall) must not make the
+# picture drift: after it, the TV shows ffmpeg's frame for the clip time.
+if command -v ffmpeg > /dev/null && python3 -c 'import PIL' 2>/dev/null; then
+    cat > "$TMP/avsync.txt" <<EOF
+scene 3016
+wait 200
+click 354 400
+wait 1000
+shot $TMP/av-a.png
+dump
+stall 700
+shot $TMP/av-b.png
+dump
+wait 500
+shot $TMP/av-c.png
+dump
+EOF
+    SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --script "$TMP/avsync.txt" \
+        > "$TMP/avsync.log" 2>&1
+    ffmpeg -v error -i "$DATA/AVI/16_1.AVI" -map 0:v -f framemd5 -pix_fmt rgba - \
+        > "$TMP/avsync.md5"
+    python3 - "$TMP" <<'PY'
+import hashlib, re, sys
+from PIL import Image
+tmp = sys.argv[1]
+ref = [l.split(',')[-1].strip() for l in open(f'{tmp}/avsync.md5') if not l.startswith('#')]
+log = open(f'{tmp}/avsync.log').read()
+clips = [float(m) for m in re.findall(r'video=1 .*clip=([0-9.]+)', log)]
+if len(clips) != 3:
+    sys.exit(f'expected 3 dumps with a playing clip, got {clips}')
+if clips[1] - clips[0] != 700 or clips[2] - clips[1] != 496:
+    sys.exit(f'clip time drifted from the clock: {clips}')
+frames = [int(t * 15 // 1000) for t in clips]   # 15 fps: frame k is due at k*1000/15 ms
+for name, t, want in zip('abc', clips, frames):
+    crop = Image.open(f'{tmp}/av-{name}.png').convert('RGBA').crop((243, 120, 563, 360))
+    if hashlib.md5(crop.tobytes()).hexdigest() != ref[want]:
+        sys.exit(f'shot {name} at clip {t:.0f} ms is not frame {want}')
+print(f'   frames {frames} at clip times {clips} ms match ffmpeg; '
+      'a 700 ms slow frame catches up')
+PY
+else
+    echo "   (ffmpeg or Pillow missing: frame check skipped)"
+fi
+
+echo "== packaging (R9)"
+# The Linux package as CI builds it passes the allowlist and notices check;
+# one holding a scene file, an unknown library or an unlisted addon file
+# fails.  (The Windows and Android packages are checked in CI.)
+PKG="$TMP/pkg/abc-sdl-linux-x86_64"
+mkdir -p "$PKG"
+cp "$BIN" "$PKG/abc-sdl"
+cp -r "$ROOT/addon" "$PKG/"
+cp "$ROOT/README.md" "$ROOT/LICENSE" "$PKG/"
+echo "test" > "$PKG/README-linux.txt"
+python3 "$ROOT/tools/make_notices.py" --platform linux --out "$PKG/THIRD-PARTY-NOTICES.txt" > /dev/null
+cp "$PKG/THIRD-PARTY-NOTICES.txt" "$(dirname "$BIN")/THIRD-PARTY-NOTICES.txt"
+"$BIN" --licenses | grep -q "OPTIMUS NEXUS"
+rm "$(dirname "$BIN")/THIRD-PARTY-NOTICES.txt"
+tar -C "$TMP/pkg" -czf "$TMP/pkg-ok.tar.gz" abc-sdl-linux-x86_64
+python3 "$ROOT/tools/check_package.py" linux "$TMP/pkg-ok.tar.gz" > /dev/null
+mkdir -p "$PKG/FRM"
+echo x > "$PKG/FRM/3016.FRM"
+echo x > "$PKG/libextra.so"
+echo x > "$PKG/addon/extra.bmp"
+tar -C "$TMP/pkg" -czf "$TMP/pkg-bad.tar.gz" abc-sdl-linux-x86_64
+if python3 "$ROOT/tools/check_package.py" linux "$TMP/pkg-bad.tar.gz" > "$TMP/pkg-bad.log" 2>&1; then
+    echo "a package with a scene file passed the check" >&2
+    exit 1
+fi
+for want in "not allowed in a linux package: FRM/3016.FRM" \
+            "binary not named in the notices: libextra.so" \
+            "addon file not in the repository: extra.bmp"; do
+    grep -qF "$want" "$TMP/pkg-bad.log"
+done
+echo "   package notices and allowlist ok; --licenses prints them; a polluted package fails"
+
 echo "all checks passed"

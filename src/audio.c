@@ -23,6 +23,7 @@ static MIX_Track *tracks[AUDIO_TRACKS];
 static int next_track = 0;
 static int video_track = -1;
 static bool video_active = false;
+static int output_latency_ms = 0;
 
 typedef struct {
     char *path;
@@ -170,6 +171,14 @@ bool audio_init(void)
     }
     for (int i = 0; i < AUDIO_TRACKS; i++)
         tracks[i] = MIX_CreateTrack(mixer);
+    /* Output latency for the video clock (R4): the mixer renders one device
+       buffer ahead of what is heard. */
+    SDL_AudioSpec dev;
+    int frames = 0;
+    if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &dev, &frames) &&
+        dev.freq > 0 && frames > 0)
+        output_latency_ms = (int)((int64_t)frames * 1000 / dev.freq);
+    log_info("audio output buffer %d frames (%d ms)", frames, output_latency_ms);
     audio_enabled = true;
     synth_init();
     return true;
@@ -360,6 +369,36 @@ void audio_play_video(MIX_Audio *a, float gain)
     video_track = pick;
     if (getenv("ABC_DEBUG"))
         log_info("video soundtrack active");
+}
+
+int64_t audio_video_position_ms(void)
+{
+    if (!audio_enabled || video_track < 0 || video_track >= AUDIO_TRACKS ||
+        !tracks[video_track])
+        return -1;
+    MIX_Track *t = tracks[video_track];
+    if (!MIX_TrackPlaying(t) && !MIX_TrackPaused(t))
+        return -1;
+    Sint64 frames = MIX_GetTrackPlaybackPosition(t);
+    if (frames < 0)
+        return -1;
+    return (int64_t)MIX_TrackFramesToMS(t, frames);
+}
+
+int audio_output_latency_ms(void)
+{
+    return output_latency_ms;
+}
+
+void audio_pause_video(bool paused)
+{
+    if (!audio_enabled || video_track < 0 || video_track >= AUDIO_TRACKS ||
+        !tracks[video_track])
+        return;
+    if (paused)
+        MIX_PauseTrack(tracks[video_track]);
+    else
+        MIX_ResumeTrack(tracks[video_track]);
 }
 
 void audio_stop_video(void)
