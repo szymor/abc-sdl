@@ -1143,6 +1143,9 @@ int main(int argc, char **argv)
                 scene_toast(scene, "NIE UDALO SIE ZAPISAC OBRAZU", 2200);
             scene->print_requested = false;
         }
+        /* Custom cursors go into the picture after the export above, so
+           saved pictures and screenshots never contain the cursor. */
+        scene_render_cursor(scene);
 
         /* Present with aspect-preserving letterbox. */
         SDL_SetRenderTarget(renderer, NULL);

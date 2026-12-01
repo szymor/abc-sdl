@@ -27,9 +27,8 @@ alters these. The conformance review and repair steps R0–R9 are in
 | 3 | Engine MVP, one screen end to end | Done |
 | 4 | All content | Done: 294 scenes, all modules playable |
 | 5 | Widgets | Done (crayon toolbar, palette, puzzle tray) |
-| 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors not scaled, maze `LIT_*` cursors unused, no settings file, licence notices missing (R5, R6, R9) |
+| 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors drawn into the picture with correct colours, maze uses `LIT_*` (R5); settings file done (R6); licence notices in the app missing (R9) |
 | 7 | Regression harness against the original | Not started (R8). Self-consistency tests in `tests/run.sh` run on a virtual clock and repeat exactly; `tools/check` adds sanitizers and fuzzing (R7, 2026-12-01). |
-| R | Repair steps R0–R9 | R0, R1, R2, R6 done (2026-11-30); R1.5 (release, history) waits for the owner |
 
 ## Risks
 
@@ -39,7 +38,6 @@ alters these. The conformance review and repair steps R0–R9 are in
 | No pixel comparison with the original | Regressions and wrong guesses go unnoticed | R8 harness, using an "original" profile with all port fixes off |
 | Video is timed by the wall clock | A/V drift on slow devices | R4: drive video from the audio clock |
 | Delphi 1 NE decompilation is hard; tool support is uncertain | R3 is slow | Start from DFM event-handler names and strings; trace only the rules the port needs |
-| Cursor colours may be inverted: the Win16 XOR bit (1 = white) is passed unchanged as SDL's data bit (1 = black) | Brush cursor drawn in the wrong colours | Check against the original during R5 |
 | The public `latest` release and git history still contain the removed OGG and addon files | Disc-derived content stays downloadable | Owner decides whether to replace the release and rewrite history (R1.5) |
 | Original disc data only exists locally in a file manager Trash folder | Data can be lost on a Trash purge, so tests can't run | Restore the extracted tree outside Trash, or re-extract it with `docs/abc-re/tools/extract_mdf.sh` |
 

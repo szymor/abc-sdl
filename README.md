@@ -34,7 +34,7 @@ The reverse-engineering specification this port is based on lives in
 | Zgadywanka 1–4 | complete — all 35 scenes, counters and feedback |
 | Audio | WAV one-shots + spoken task cues (SDL3_mixer), looping shuffled MIDI playlists (the disc `.MID` files on an emulated OPL3 FM chip, every platform); one spoken cue at a time, while short SFX such as the wrong-answer buzz may mix over speech |
 | Video (AVI) | complete — Cinepak/MSVideo1/Indeo3 decoded by FFmpeg into the `TEkran` rect, with audio |
-| Cursors (`PEDZEL`, `LIT_*`) | brush cursor read from the user's `ABC.EXE` at run time; the maze draws the word's letter as a sprite (the `LIT_*` cursors are not used yet) |
+| Cursors (`PEDZEL`, `LIT_*`) | read from the user's `ABC.EXE` at run time, coloured by the Windows AND/XOR rule and drawn into the picture (they scale with it); the maze letter is the scene's `LIT_*` cursor |
 | Printing | exports a PNG instead of GDI printing |
 | Android | Gradle/NDK port with first-run CD-data import, touch controls, decode-only FFmpeg and the same OPL3 FM music |
 
@@ -531,12 +531,15 @@ unavailable at build time the old placeholder card is used instead.
 The brush (`PEDZEL`) and the twelve maze letters (`LIT_C`, `LIT_D`, …) are
 `RT_GROUP_CURSOR` resources in `ABC.EXE`. `src/ne.c` reads them from the
 user's executable at run time; nothing extracted from the EXE is stored in
-the repository. The brush is
-installed while a colouring page is open, and scenes without a custom cursor
-restore SDL's default arrow (SDL3's `SDL_SetCursor(NULL)` only redraws the
-current cursor). The maze currently draws the word's initial as a sprite at the
-player position rather than replacing the OS pointer; the `LIT_*` cursors
-can be loaded the same way for a future cursor mode.
+the repository. Cursor pixels follow the Windows rule (AND 0 + XOR 0 black, AND 0 + XOR 1
+white, AND 1 transparent; no disc cursor uses the inverting combination), and
+the port draws them into the 640×480 picture, so they scale with it; saved
+pictures and screenshots leave them out. The brush shows while a colouring page
+is open (it loads `PEDZEL`); other scenes use the system arrow, which stands in
+for Windows' own arrow (not on the disc). In the maze, `TLoadCursors` loads the
+word's letter cursor and `TLabirynt` names it as its object
+(`_KursorObiekt = 1`): the letter the child steers is that cursor, drawn at the
+object's position. How the original moves it is still to be traced (R3).
 
 **Next milestones**
 

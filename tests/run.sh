@@ -175,6 +175,18 @@ assert len(im.crop((220, 200, 420, 300)).getcolors(1 << 16)) > 8
 PY
 echo "   --view shows a named bitmap"
 
+echo "== cursors"
+# Windows cursor rule (AND 0/XOR 0 black, AND 0/XOR 1 white, AND 1
+# transparent): the brush has 98 black and 110 white pixels.  The maze letter
+# is the scene's LIT_* cursor (TLabirynt _KursorObiekt).
+EXE=$(find "$DATA" -maxdepth 1 -iname abc.exe | head -n1)
+"$TOOL" dump-cursor "$EXE" PEDZEL | grep -q "black 98 white 110 transparent 816 inverted 0"
+printf 'scene 14016\nwait 100\nmove 200 300\nwait 200\n' > "$TMP/cur.txt"
+ABC_DEBUG=1 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --script "$TMP/cur.txt" \
+    > "$TMP/cur.log" 2>&1
+grep -q "cursor LIT_C loaded (32x32, hotspot 16,16)" "$TMP/cur.log"
+echo "   brush colours follow the Windows AND/XOR rule; the maze letter is LIT_C"
+
 echo "== MIDI music (OPL3 FM)"
 MIDIDIR=$(find "$DATA" -maxdepth 1 -iname midi -type d | head -n1)
 n=0
@@ -365,7 +377,7 @@ dump
 EOF
 ABC_DEBUG=1 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute \
     --script "$TMP/cursor.txt" > "$TMP/cursor.log" 2>&1
-grep -q "cursor PEDZEL installed" "$TMP/cursor.log"
+grep -q "cursor PEDZEL loaded" "$TMP/cursor.log"
 grep -q "cursor default restored" "$TMP/cursor.log"
 echo "   coloring brush cursor returns to the default outside Kolorowanka"
 

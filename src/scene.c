@@ -25,75 +25,115 @@ char *scene_resolve_asset(Scene *s, const char *win_path)
 }
 
 /* Cursors are read from the user's ABC.EXE (RT_GROUP_CURSOR resources such
-   as PEDZEL) the first time a scene asks for them. */
+   as PEDZEL) the first time a scene asks for them, converted by the Windows
+   AND/XOR rule (ne_cursor_rgba) and drawn into the picture by the port. */
 typedef struct {
     char name[16];
-    SDL_Cursor *cursor;
+    SceneCursor cur;
+    bool ok;
 } CursorCacheEntry;
 
 static CursorCacheEntry g_cursor_cache[32];
 static int g_cursor_cache_n;
 
-static SDL_Cursor *cursor_get(const char *data_root, const char *name)
+static const SceneCursor *cursor_get(Scene *s, const char *name)
 {
     for (int i = 0; i < g_cursor_cache_n; i++)
         if (strcasecmp(g_cursor_cache[i].name, name) == 0)
-            return g_cursor_cache[i].cursor;
+            return g_cursor_cache[i].ok ? &g_cursor_cache[i].cur : NULL;
     if (g_cursor_cache_n >= 32)
         return NULL;
+    CursorCacheEntry *e = &g_cursor_cache[g_cursor_cache_n++];
+    memset(e, 0, sizeof(*e));
+    snprintf(e->name, sizeof(e->name), "%s", name);
 
-    SDL_Cursor *cursor = NULL;
-    char *exe_path = resolve_asset(data_root, "ABC.EXE");
+    char *exe_path = resolve_asset(s->data_root, "ABC.EXE");
     size_t len = 0;
     unsigned char *exe = path_exists(exe_path) ? read_file(exe_path, &len) : NULL;
     NeCursor c;
-    if (!exe)
+    if (!exe) {
         log_warn("cursor %s: cannot read %s", name, exe_path);
-    else if (ne_load_cursor(exe, len, name, &c))
-        cursor = SDL_CreateCursor(c.data, c.mask, c.w, c.h, c.hot_x, c.hot_y);
+    } else if (ne_load_cursor(exe, len, name, &c)) {
+        SDL_Surface *surf = SDL_CreateSurface(c.w, c.h, SDL_PIXELFORMAT_RGBA32);
+        if (surf) {
+            unsigned char *px = xmalloc((size_t)c.w * c.h * 4);
+            if (ne_cursor_rgba(&c, px))
+                log_warn("cursor %s uses inverted pixels; drawn black", name);
+            for (int y = 0; y < c.h; y++)
+                memcpy((unsigned char *)surf->pixels + (size_t)y * surf->pitch,
+                       px + (size_t)y * c.w * 4, (size_t)c.w * 4);
+            free(px);
+            e->cur.tex = SDL_CreateTextureFromSurface(s->renderer, surf);
+            SDL_DestroySurface(surf);
+        }
+        if (e->cur.tex) {
+            SDL_SetTextureScaleMode(e->cur.tex, SDL_SCALEMODE_NEAREST);
+            e->cur.w = c.w;
+            e->cur.h = c.h;
+            e->cur.hot_x = c.hot_x;
+            e->cur.hot_y = c.hot_y;
+            e->ok = true;
+        }
+    }
     free(exe);
     free(exe_path);
-    if (cursor && getenv("ABC_DEBUG"))
-        log_info("cursor %s installed", name);
-
-    /* Cache failures too, so a missing EXE is reported once. */
-    CursorCacheEntry *e = &g_cursor_cache[g_cursor_cache_n++];
-    snprintf(e->name, sizeof(e->name), "%s", name);
-    e->cursor = cursor;
-    return cursor;
+    if (e->ok && getenv("ABC_DEBUG"))
+        log_info("cursor %s loaded (%dx%d, hotspot %d,%d)", name, e->cur.w, e->cur.h,
+                 e->cur.hot_x, e->cur.hot_y);
+    return e->ok ? &e->cur : NULL;   /* failures are cached too: reported once */
 }
 
 void scene_shutdown_cursors(void)
 {
-    for (int i = 0; i < g_cursor_cache_n; i++) {
-        if (g_cursor_cache[i].cursor)
-            SDL_DestroyCursor(g_cursor_cache[i].cursor);
-        g_cursor_cache[i].cursor = NULL;
-    }
+    for (int i = 0; i < g_cursor_cache_n; i++)
+        if (g_cursor_cache[i].cur.tex)
+            SDL_DestroyTexture(g_cursor_cache[i].cur.tex);
     g_cursor_cache_n = 0;
 }
 
+/* TLoadCursors (Kursory.Strings) loads custom cursors 1..n.  A scene that
+   loads PEDZEL shows it as the pointer (port rule: which components use it
+   is to be traced, R3).  TLabirynt's _KursorObiekt = N makes cursor N the
+   maze object: the letter the child steers is a cursor in the original. */
 static void scene_apply_cursor(Scene *s)
 {
-    const char *want = NULL;
+    s->cursor = NULL;
+    s->object_cursor = NULL;
+    const DfmValue *loaded = NULL;
     for (int i = 0; i < s->ncomps; i++) {
         Comp *c = &s->comps[i];
         if (c->cls != CC_CURSORS)
             continue;
-        DfmValue *v = dfm_prop(c->src, "Kursory.Strings");
-        if (dfm_has(v, "PEDZEL"))
-            want = "PEDZEL";
+        loaded = dfm_prop(c->src, "Kursory.Strings");
+        if (dfm_has(loaded, "PEDZEL"))
+            s->cursor = cursor_get(s, "PEDZEL");
     }
-    if (want) {
-        SDL_Cursor *cur = cursor_get(s->data_root, want);
-        SDL_SetCursor(cur ? cur : SDL_GetDefaultCursor());
+    for (int i = 0; i < s->ncomps && loaded && loaded->type == DFM_LIST; i++) {
+        Comp *c = &s->comps[i];
+        if (c->cls != CC_LABIRYNT || !c->src)
+            continue;
+        long long n = dfm_int(c->src, "_KursorObiekt", 0);
+        if (n >= 1 && n <= loaded->count && loaded->items[n - 1].type == DFM_STR)
+            s->object_cursor = cursor_get(s, loaded->items[n - 1].s);
+    }
+    /* The system arrow stands in for Windows' own crArrow (not on the disc);
+       custom cursors replace it. */
+    if (s->cursor || s->object_cursor) {
+        SDL_HideCursor();
     } else {
-        /* In SDL3 SDL_SetCursor(NULL) only forces a redraw of the current
-           cursor; it does not restore the system arrow. */
-        SDL_SetCursor(SDL_GetDefaultCursor());
+        SDL_ShowCursor();
         if (getenv("ABC_DEBUG"))
             log_info("cursor default restored");
     }
+}
+
+void scene_render_cursor(Scene *s)
+{
+    const SceneCursor *c = s->cursor;
+        return;
+    SDL_FRect dst = {(float)(s->mouse_x - c->hot_x), (float)(s->mouse_y - c->hot_y),
+                     (float)c->w, (float)c->h};
+    SDL_RenderTexture(s->renderer, c->tex, NULL, &dst);
 }
 
 /* Decode a DFM picture property with the checked decoder (src/bmp.c).
@@ -2198,16 +2238,23 @@ void scene_render(Scene *s)
         render_comp(s, &s->comps[drag_idx]);
 
     if (s->module == 14 && s->player_init) {
-        /* The original installs a letter cursor (LIT_C…) for the maze word.
-           We draw the word's initial as a sprite over the pointer position. */
-        const char *title = scene_word_title(s->id % 1000);
-        char letter[2] = {title && title[0] ? title[0] : '?', 0};
-        int tw = font_text_width(letter, 3);
-        int th = font_text_height(3);
-        int tx = s->player_x - tw / 2;
-        int ty = s->player_y - th / 2;
-        font_draw(r, (float)tx + 2, (float)ty + 2, letter, 3, 0, 0, 0);
-        font_draw(r, (float)tx, (float)ty, letter, 3, 255, 235, 40);
+        /* The maze object is a cursor in the original (TLabirynt
+           _KursorObiekt -> LIT_C...).  The port draws that cursor's image
+           at the object's position; how the original moves it is traced in
+           R3.  Without ABC.EXE the word's initial stands in. */
+        const SceneCursor *oc = s->object_cursor;
+        if (oc) {
+            SDL_FRect dst = {(float)(s->player_x - oc->hot_x), (float)(s->player_y - oc->hot_y),
+                             (float)oc->w, (float)oc->h};
+            SDL_RenderTexture(r, oc->tex, NULL, &dst);
+        } else {
+            const char *title = scene_word_title(s->id % 1000);
+            char letter[2] = {title && title[0] ? title[0] : '?', 0};
+            int tw = font_text_width(letter, 3);
+            int th = font_text_height(3);
+            font_draw(r, (float)(s->player_x - tw / 2), (float)(s->player_y - th / 2), letter, 3,
+                      0, 0, 0);
+        }
     }
 
     modules_render_overlay(s);

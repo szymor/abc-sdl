@@ -180,3 +180,23 @@ bool ne_load_cursor(const unsigned char *exe, size_t len, const char *name, NeCu
     }
     return true;
 }
+
+int ne_cursor_rgba(const NeCursor *c, unsigned char *rgba)
+{
+    int row_bytes = (c->w + 7) / 8, inverted = 0;
+    for (int y = 0; y < c->h; y++)
+        for (int x = 0; x < c->w; x++) {
+            int bit = 7 - (x % 8), i = y * row_bytes + x / 8;
+            int xor_bit = (c->data[i] >> bit) & 1;
+            int opaque = (c->mask[i] >> bit) & 1;   /* inverted AND bit */
+            unsigned char *o = rgba + ((size_t)y * c->w + x) * 4;
+            unsigned char v = (opaque && xor_bit) ? 255 : 0;
+            o[0] = o[1] = o[2] = v;
+            o[3] = opaque ? 255 : 0;
+            if (!opaque && xor_bit) {
+                o[3] = 255;   /* "invert": not used by the disc's cursors */
+                inverted++;
+            }
+        }
+    return inverted;
+}

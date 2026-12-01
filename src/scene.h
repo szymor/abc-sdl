@@ -110,6 +110,13 @@ typedef struct Comp {
     int nmaphs;
 } Comp;
 
+/* A cursor from the user's ABC.EXE as a texture, drawn into the 640x480
+   picture by the port (R5): it scales with the picture. */
+typedef struct SceneCursor {
+    SDL_Texture *tex;
+    int w, h, hot_x, hot_y;
+} SceneCursor;
+
 typedef struct Scene {
     int id, module;
     char data_root[1024];
@@ -180,6 +187,8 @@ typedef struct Scene {
     char toast[160];
 
     int mouse_x, mouse_y;
+    const SceneCursor *cursor;        /* pointer cursor, NULL = system arrow */
+    const SceneCursor *object_cursor; /* TLabirynt _KursorObiekt: the maze letter */
     bool mouse_down;
     bool touch_mode;
 
@@ -220,6 +229,9 @@ void scene_toast(Scene *s, const char *msg, int ms);
 void scene_set_player(Scene *s, int x, int y);
 void scene_set_maze_target(Scene *s, int x, int y);
 void scene_shutdown_cursors(void);
+/* Draw the scene's custom cursor at the pointer into the current target
+   (the 640x480 canvas); nothing for the system arrow or touch input. */
+void scene_render_cursor(Scene *s);
 uint32_t scene_sample_bmp(DfmComponent *src);
 SDL_Surface *scene_bmp_surface(DfmValue *v);
 

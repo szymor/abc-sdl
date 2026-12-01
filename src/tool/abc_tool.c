@@ -252,8 +252,22 @@ static int cmd_dump_cursor(const char *exe_path, const char *name)
     if (!ok)
         return 1;
     int bytes = (c.w + 7) / 8 * c.h;
-    printf("%s %dx%d hotspot %d,%d data %08x mask %08x\n", name, c.w, c.h, c.hot_x, c.hot_y,
-           crc32_update(0, c.data, (size_t)bytes), crc32_update(0, c.mask, (size_t)bytes));
+    unsigned char *rgba = xmalloc((size_t)c.w * c.h * 4);
+    int inverted = ne_cursor_rgba(&c, rgba);
+    int black = 0, white = 0, clear = 0;
+    for (int i = 0; i < c.w * c.h; i++) {
+        if (!rgba[i * 4 + 3])
+            clear++;
+        else if (rgba[i * 4])
+            white++;
+        else
+            black++;
+    }
+    free(rgba);
+    printf("%s %dx%d hotspot %d,%d data %08x mask %08x black %d white %d transparent %d "
+           "inverted %d\n", name, c.w, c.h, c.hot_x, c.hot_y,
+           crc32_update(0, c.data, (size_t)bytes), crc32_update(0, c.mask, (size_t)bytes),
+           black - inverted, white, clear, inverted);
     return 0;
 }
 
