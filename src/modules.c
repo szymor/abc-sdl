@@ -113,12 +113,6 @@ static void click_visual(Scene *s, Comp *c)
     (void)old;
 }
 
-static void play_count(Scene *s)
-{
-    if (s->wav_count)
-        audio_play(s->wav_count, 1.0f);
-}
-
 /* Non-final Zgadywanka success: the short waveOK cue.  The longer
    _WaveLicznik recording is the completion message and must not play after
    every item. */
@@ -847,70 +841,48 @@ static bool skladanka_click(Scene *s, int x, int y, Comp *hit)
     if (!piece)
         return hit != NULL;
 
-    /* A part may list more than one compatible target (SAMOLOT has two
-       interchangeable parts for slots m2/m4).  Prefer a still-empty slot,
-       otherwise replace the first one, as AUTO's alternative car bodies do. */
-    Comp *first = NULL, *target = NULL;
-    for (int k = 0; k < piece->nmaphs && !target; k++) {
-        Comp *m = scene_find(s, piece->maphs[k]);
-        if (!m)
-            continue;
-        if (!first)
-            first = m;
-        if (!m->placed)
-            target = m;
-    }
-    if (!target)
-        target = first;
-    if (!target)
-        return true;
-
-    int pnum = comp_num(piece, 's');
-
-    /* Clicking the same part again takes it back out.  Clicking another
-       alternative for the same slot replaces the current design instead. */
-    if (target->placed && target->placed_by == pnum) {
-        target->visible = false;
-        target->placed = false;
-        target->placed_by = 0;
-        if (s->found_count > 0)
-            s->found_count--;
-        if (s->complete && s->found_count < s->target_count) {
-            s->complete = false;
-            s->complete_at = 0;
-        }
-        if (getenv("ABC_DEBUG"))
-            fprintf(stderr, "  remove s%d <- %s found=%d/%d\n", pnum,
-                    target->name, s->found_count, s->target_count);
-        return true;
-    }
-
-    /* TMapowanie coordinates are relative to the TTloMapowanie picture. */
+    /* TMapowHotSpot.Click (ABC.EXE 1008:0dcb, 0df2): every part named in
+       the hot spot's _MapHS toggles its special frame number to the hot
+       spot's _BMPNumerSpecial n: n if it showed something else, 0 (nothing)
+       if it already showed n (1010:1d86).  The form's sClick then plays
+       `wave` and redraws the map (1008:0ba9).  Skladanka has no counter and
+       no completion. */
+    int n = piece->special;
     Comp *map = scene_find(s, "map");
     int ox = map ? (int)lroundf(map->left) : 0;
     int oy = map ? (int)lroundf(map->top) : 0;
-
-    bool newly_filled = !target->placed;
-    target->visible = true;
-    target->state = ST_NORMAL;
-    /* The piece's special frame selects the design of the target part. */
-    target->normal = (piece->special > 0) ? piece->special : 1;
-    target->autosize = true;
-    target->left = target->home_left + ox;
-    target->top = target->home_top + oy;
-    target->hover_lock = true;
-    target->placed = true;
-    target->placed_by = pnum;
-    if (newly_filled)
-        s->found_count++;
-    if (getenv("ABC_DEBUG"))
-        fprintf(stderr, "  place s%d -> %s frame %d at %d,%d newly=%d found=%d/%d\n",
-                pnum, target->name, target->normal,
-                (int)target->left, (int)target->top, (int)newly_filled,
-                s->found_count, s->target_count);
-    play_count(s);
-    if (s->found_count >= s->target_count)
-        scene_complete(s, 1800);
+    for (int k = 0; k < piece->nmaphs; k++) {
+        Comp *m = scene_find(s, piece->maphs[k]);
+        if (!m)
+            continue;
+        bool off = m->placed && m->normal == n;
+        if (off || n <= 0) {
+            if (m->placed && s->found_count > 0)
+                s->found_count--;
+            m->visible = false;
+            m->placed = false;
+            m->placed_by = 0;
+        } else {
+            if (!m->placed)
+                s->found_count++;
+            m->visible = true;
+            m->state = ST_NORMAL;
+            m->normal = n;
+            m->autosize = true;
+            /* TMapowanie coordinates are relative to the TTloMapowanie picture. */
+            m->left = m->home_left + ox;
+            m->top = m->home_top + oy;
+            m->hover_lock = true;
+            m->placed = true;
+            m->placed_by = comp_num(piece, 's');
+        }
+        if (getenv("ABC_DEBUG"))
+            fprintf(stderr, "  s%d -> %s frame %d placed=%d found=%d\n", comp_num(piece, 's'),
+                    m->name, m->normal, (int)m->placed, s->found_count);
+    }
+    Comp *w = scene_find(s, "wave");
+    if (w && w->wav_normal)
+        audio_play(w->wav_normal, 1.0f);
     return true;
 }
 

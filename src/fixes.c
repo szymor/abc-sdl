@@ -25,8 +25,6 @@ static const FixInfo kFixes[FIX_COUNT] = {
                             "JAMNIK names one take twice, some words only one: load the K/M sibling as the other"},
     [FIX_ENTRY_AUDIO] = {"entry-audio", FIX_BASIS_TRACED,
                          "a word arrow's recording is not cut by the scene change (the original's TWavePlayer stops it when the form is freed, 1010:2435)"},
-    [FIX_TV_RELEASE] = {"tv-release", FIX_BASIS_OBSERVED,
-                        "TV media button released when its clip ends (the original keeps it pressed)"},
     [FIX_RESET_RULES] = {"reset-rules", FIX_BASIS_UNVERIFIED,
                          "kReset speaks the rules cue instead of its own hover phrase"},
     [FIX_SOK] = {"sok", FIX_BASIS_UNVERIFIED, "SOK: only the three juice fruits count"},

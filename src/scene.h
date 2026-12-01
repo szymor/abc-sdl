@@ -83,6 +83,10 @@ typedef struct Comp {
     int slide_max, slide_speed;
     float slide;              /* TWysunBMP: current downward offset */
 
+    /* VCL Cursor property: index into TLoadCursors (>0), 0 = arrow. */
+    bool cursor_set;
+    int cursor_num;
+
     /* Train strip (TPrzesunBMP, ABC.EXE 1010:0b00 MouseMove, 1010:0e82
        timer): wagon hot spots from the _Obl* properties, edge scrolling
        from _MarginesX/_MaxXSpeed. */
@@ -188,7 +192,9 @@ typedef struct Scene {
     char toast[160];
 
     int mouse_x, mouse_y;
-    const SceneCursor *cursor;        /* pointer cursor, NULL = system arrow */
+    const SceneCursor *cursor;        /* unused since R3: see scene_render_cursor */
+    const DfmValue *cursor_names;     /* TLoadCursors Kursory, NULL if none */
+    int cursor_base;                  /* TLoadCursors OdNumeru */
     const SceneCursor *object_cursor; /* TLabirynt _KursorObiekt: the maze letter */
     bool mouse_down;
     /* The input cannot hover (touch).  Port additions for such input: the

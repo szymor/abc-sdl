@@ -91,36 +91,43 @@ void scene_shutdown_cursors(void)
     g_cursor_cache_n = 0;
 }
 
-/* TLoadCursors (Kursory.Strings) loads custom cursors 1..n.  A scene that
-   loads PEDZEL shows it as the pointer (port rule: which components use it
-   is to be traced, R3).  TLabirynt's _KursorObiekt = N makes cursor N the
-   maze object: the letter the child steers is a cursor in the original. */
+/* TLoadCursors.Loaded (ABC.EXE 1008:3355) loads every name in Kursory with
+   LoadCursor into Screen.Cursors[OdNumeru + i].  A component's Cursor
+   property selects one of them (crArrow etc. are Windows' own), and
+   Windows shows the cursor of the control under the pointer: the brush only
+   over the colouring area (HSMalowanka.Cursor = 1).  TLabirynt's
+   _KursorObiekt = N is the carried maze letter. */
+static const SceneCursor *scene_cursor_num(Scene *s, long long n)
+{
+    const DfmValue *l = s->cursor_names;
+    long long i = n - s->cursor_base;
+    if (!l || l->type != DFM_LIST || i < 0 || i >= l->count || l->items[i].type != DFM_STR)
+        return NULL;
+    return cursor_get(s, l->items[i].s);
+}
+
 static void scene_apply_cursor(Scene *s)
 {
     s->cursor = NULL;
     s->object_cursor = NULL;
-    const DfmValue *loaded = NULL;
+    s->cursor_names = NULL;
+    s->cursor_base = 1;
     for (int i = 0; i < s->ncomps; i++) {
         Comp *c = &s->comps[i];
         if (c->cls != CC_CURSORS)
             continue;
-        loaded = dfm_prop(c->src, "Kursory.Strings");
-        if (dfm_has(loaded, "PEDZEL"))
-            s->cursor = cursor_get(s, "PEDZEL");
+        s->cursor_names = dfm_prop(c->src, "Kursory.Strings");
+        s->cursor_base = (int)dfm_int(c->src, "OdNumeru", 1);
+        const DfmValue *l = s->cursor_names;
+        for (int k = 0; l && l->type == DFM_LIST && k < l->count; k++)
+            scene_cursor_num(s, s->cursor_base + k);   /* load (and log) them now */
     }
-    for (int i = 0; i < s->ncomps && loaded && loaded->type == DFM_LIST; i++) {
+    for (int i = 0; i < s->ncomps; i++) {
         Comp *c = &s->comps[i];
-        if (c->cls != CC_LABIRYNT || !c->src)
-            continue;
-        long long n = dfm_int(c->src, "_KursorObiekt", 0);
-        if (n >= 1 && n <= loaded->count && loaded->items[n - 1].type == DFM_STR)
-            s->object_cursor = cursor_get(s, loaded->items[n - 1].s);
+        if (c->cls == CC_LABIRYNT && c->src)
+            s->object_cursor = scene_cursor_num(s, dfm_int(c->src, "_KursorObiekt", 0));
     }
-    /* The system arrow stands in for Windows' own crArrow (not on the disc);
-       custom cursors replace it. */
-    if (s->cursor || s->object_cursor) {
-        SDL_HideCursor();
-    } else {
+    if (!s->cursor_names) {
         SDL_ShowCursor();
         if (getenv("ABC_DEBUG"))
             log_info("cursor default restored");
@@ -129,9 +136,43 @@ static void scene_apply_cursor(Scene *s)
 
 void scene_render_cursor(Scene *s)
 {
-    /* A carried maze letter is the cursor: _KursorObiekt (1008:04fe). */
-    const SceneCursor *c = modules_maze_held(s) && s->object_cursor ? s->object_cursor : s->cursor;
-    if (!c || s->no_hover || s->mouse_x < 0 || s->mouse_y < 0)
+    static int shown = -1;
+    const SceneCursor *c = NULL;
+    if (!s->no_hover && s->mouse_x >= 0 && s->mouse_y >= 0) {
+        if (modules_maze_held(s) && s->object_cursor) {
+            c = s->object_cursor;
+        } else if (s->cursor_names) {
+            for (int i = s->ncomps - 1; i >= 0; i--) {
+                Comp *k = &s->comps[i];
+                bool control = k->cursor_set ||
+                               (k->cls >= CC_IMAGE && k->cls <= CC_EKRAN) ||
+                               k->cls == CC_LABIRYNT || k->cls == CC_PRZESUN;
+                if (!control || !k->visible)
+                    continue;   /* non-visual components take no mouse */
+                SDL_FRect r;
+                comp_rect(s, k, &r);
+                if (k->align_client)
+                    r = (SDL_FRect){(float)s->origin_x, (float)s->origin_y, ABC_W, ABC_H};
+                if ((float)s->mouse_x < r.x || (float)s->mouse_y < r.y ||
+                    (float)s->mouse_x >= r.x + r.w || (float)s->mouse_y >= r.y + r.h)
+                    continue;
+                if (k->cursor_num > 0)
+                    c = scene_cursor_num(s, k->cursor_num);
+                break;
+            }
+        }
+    }
+    /* Windows' own arrow is the system one; custom cursors are drawn into
+       the picture. */
+    int want = c ? 0 : 1;
+    if (want != shown) {
+        if (want)
+            SDL_ShowCursor();
+        else
+            SDL_HideCursor();
+        shown = want;
+    }
+    if (!c)
         return;
     SDL_FRect dst = {(float)(s->mouse_x - c->hot_x), (float)(s->mouse_y - c->hot_y),
                      (float)c->w, (float)c->h};
@@ -350,14 +391,67 @@ static void apply_mask_alpha(Scene *s, Comp *c)
         SDL_DestroySurface(rgba);
         return;
     }
+    /* (background AND mask) OR frame (ABC.EXE 1018:0ee7, 1010:1db5): where
+       the mask is white the background shows, ORed with the frame's pixel.
+       Most frames are black there (plain transparency); for the few that
+       are not, the OR is computed against the static background the
+       original draws on: the map picture for TMapowanie parts, the scene
+       picture under the component otherwise. */
+    SDL_Surface *bg = NULL;
+    int bx = 0, by = 0;
+    const Comp *bgc = NULL;
+    for (int i = 0; i < s->ncomps && &s->comps[i] != c; i++)
+        if (s->comps[i].cls == CC_IMAGE && s->comps[i].align_client)
+            bgc = &s->comps[i];
+    bx = c->left;
+    by = c->top;
+    if (c->cls == CC_MAPOWANIE) {
+        /* Parts are relative to the TTloMapowanie, which has no picture of
+           its own: it draws them over the scene picture. */
+        const Comp *map = scene_find(s, "map");
+        if (map) {
+            bx += map->left;
+            by += map->top;
+        }
+    }
+    /* Crayons slide: their background is not fixed, so their one OR pixel
+       (91 crayons on the disc) stays plain transparency. */
+    if (c->cls == CC_WYSUN || c->cls == CC_PRZESUN)
+        bgc = NULL;
+    if (bgc && bgc->src) {
+        DfmValue *v = dfm_prop(bgc->src, "Picture.Data");
+        if (!v || v->type != DFM_BIN)
+            v = dfm_prop(bgc->src, "_BMP.Data");
+        SDL_Surface *b0 = bmp_surface(v);
+        if (b0) {
+            bg = SDL_ConvertSurface(b0, SDL_PIXELFORMAT_ARGB8888);
+            SDL_DestroySurface(b0);
+        }
+    }
+    int frames = c->frame_count > 0 ? c->frame_count : 1;
+    int fw = rgba->w / frames;
     uint32_t *px = rgba->pixels;
     for (int y = 0; y < rgba->h; y++) {
         for (int x = 0; x < rgba->w; x++) {
             int i = y * rgba->w + x;
-            if (!c->mask[i])
-                px[y * (rgba->pitch / 4) + x] = 0;
+            uint32_t *p = &px[y * (rgba->pitch / 4) + x];
+            if (c->mask[i])
+                continue;
+            if (!(*p & 0x00FFFFFFu) || !bg || fw <= 0) {
+                *p = 0;
+                continue;
+            }
+            int gx = bx + x % fw, gy = by + y;
+            if (gx < 0 || gy < 0 || gx >= bg->w || gy >= bg->h) {
+                *p = 0;
+                continue;
+            }
+            uint32_t under = ((uint32_t *)bg->pixels)[gy * (bg->pitch / 4) + gx];
+            *p = 0xFF000000u | ((under | *p) & 0x00FFFFFFu);
         }
     }
+    if (bg)
+        SDL_DestroySurface(bg);
     SDL_Texture *tex = SDL_CreateTextureFromSurface(s->renderer, rgba);
     SDL_DestroySurface(rgba);
     if (!tex)
@@ -404,6 +498,9 @@ static void load_comp(Scene *s, Comp *c)
     c->enabled = dfm_bool(src, "Enabled", true);
     c->autosize = dfm_bool(src, "_AutoSize", false);
     c->align_client = str_ieq(dfm_str(src, "Align", ""), "alClient");
+    DfmValue *cur = dfm_prop(src, "Cursor");
+    c->cursor_set = cur != NULL;
+    c->cursor_num = cur && cur->type == DFM_INT ? (int)cur->i : 0;
     c->home_left = c->left;
     c->home_top = c->top;
 
@@ -1613,15 +1710,15 @@ static void anim_update(Scene *s)
     }
 }
 
-/* Port fix FIX_TV_RELEASE: the original keeps the last media button
-   pressed after its clip (observed); the fix releases it. */
+/* TFTelewizorek.aviNotify (ABC.EXE 1000:0e89): when a clip ends, the
+   three media buttons turn normal, Ekran hides and the music starts anew. */
 static void release_media_buttons(Scene *s)
 {
-    if (s->module != 3 || !fix_on(FIX_TV_RELEASE))
+    if (s->module != 3)
         return;
-    static const char *buttons[] = {"KlTabl", "KlKamera", "KlAparat", "KlGra"};
+    static const char *buttons[] = {"KlTabl", "KlKamera", "KlAparat"};
     bool changed = false;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         Comp *c = scene_find(s, buttons[i]);
         if (c && c->state != ST_NORMAL) {
             c->state = ST_NORMAL;
@@ -1637,12 +1734,8 @@ static void restart_scene_music(Scene *s)
     if (!s->video_stop_music)
         return;
     s->video_stop_music = false;
-    /* Resume the playlist at the point where the clip interrupted it. */
-    if (audio_music_resume()) {
-        if (getenv("ABC_DEBUG"))
-            log_info("video ended: background music restored");
-        return;
-    }
+    /* aviNotify calls TRandomMediaPlayer.PlayRandom: a new random track
+       from its start, not the interrupted one. */
     audio_music_stop();
     if (s->nmusic <= 0)
         return;
@@ -1651,7 +1744,7 @@ static void restart_scene_music(Scene *s)
         paths[i] = s->music_paths[i];
     audio_music_play(paths, s->nmusic, true, s->music_sig);
     if (getenv("ABC_DEBUG"))
-        log_info("video ended: background music restored (restarted)");
+        log_info("video ended: background music restored (new random track)");
 }
 
 void scene_update(Scene *s, float dt)

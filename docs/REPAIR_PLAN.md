@@ -231,8 +231,13 @@ the path or faster than `_MaxPredkosc` per move; exits 1000:3e82/3ed3), `TRandom
 (`RandSeed*$08088405+1`, split into 16-bit steps at 1058:3485, which is why the 32-bit constant
 was not found). Masks: black is solid, whatever its palette index. Seven former port fixes were
 the original's behaviour and are now unconditional; the maze, crayons, Zgadywanka 3 and the music
-picks follow the code. Still open: `TMapowanie`/`TTloMapowanie` (Skladanka), the `TLoadCursors`
-loader (1008:3340-365f, not disassembled), the TV form.
+picks follow the code.
+*Part 3 done (same day):* the TV form (media buttons released and a new random track when a clip
+ends, `aviNotify` 1000:0e89; the `tv-release` fix removed, its Wine observation being an
+artefact), Skladanka (every `_MapHS` part toggles to the hot spot's special frame; parts are
+masked onto the scene picture, with the OR pixels computed; no counter, so no completion),
+cursors (`TLoadCursors` 1008:3355 with `OdNumeru`; the control under the pointer selects the
+cursor). R3 is done; what remains unverified is listed in PLAN.md.
 
 ### R4 — Video on the audio clock
 Derive the current frame from audio actually played (`submitted − queued − latency`), continue on

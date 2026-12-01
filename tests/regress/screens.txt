@@ -78,6 +78,19 @@ click 317 308
 click 235 232
 click 501 398
 
+screen sklad-place FSkladanka
+click 317 308
+click 235 232
+click 501 398
+click 321 433            # part s2: m3 shows frame 2 (TMapowHotSpot.Click 1008:0dcb)
+
+screen sklad-replace FSkladanka
+click 317 308
+click 235 232
+click 501 398
+click 321 433            # s2: m3 frame 2
+click 420 40             # s1: m3 toggles to frame 1 (the alternative design)
+
 screen hub-gap FCiuchcia
 click 384 308            # between wagons A and B: no box
 note wagon hot spots from _Obl* (ABC.EXE 1010:0b00)

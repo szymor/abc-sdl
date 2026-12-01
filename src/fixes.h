@@ -21,7 +21,6 @@ typedef enum {
     FIX_REUSED_CLIPS,      /* words 6/135 do not play 9_2.AVI through their photo button */
     FIX_DUPLICATE_TAKE,    /* a twice-named or single take loads its K/M sibling */
     FIX_ENTRY_AUDIO,       /* word-arrow click WAV survives the scene change */
-    FIX_TV_RELEASE,        /* TV media button released after playback */
     FIX_RESET_RULES,       /* kReset speaks the rules cue instead of its hover phrase */
     FIX_SOK,               /* SOK: only the three juice fruits count */
     FIX_FOKA,              /* FOKA: only the two letter-ball seals count */

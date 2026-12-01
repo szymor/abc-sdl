@@ -28,13 +28,13 @@ The reverse-engineering specification this port is based on lives in
 | Word screen (Telewizorek) | complete — titles, sprites, word arrows, letter buttons, train icon, MIDI |
 | Colouring book (Kolorowanka) | complete — 14-colour palette with normal/selected swatch shapes, centre sampling, line-mask flood fill, reset, PNG export |
 | Puzzle (Puzzle) | complete — click-to-place (drag is a port addition), index pairing, completion |
-| Assemble (Skladanka) | complete — one-click part placement into `_MapHS` slots, map-relative images, alternative designs, completion |
+| Assemble (Skladanka) | complete — traced `TMapowHotSpot` toggles of every `_MapHS` part, map-relative images, alternative designs; no completion (the original has no counter) |
 | Spot the difference (Szczegoly) | complete — paired differences, highlights, completion |
 | Maze (Labirynt) | complete — traced `TLabirynt` drag: pick the letter up by moving over it on the path, carry it slowly, good/bad exits |
 | Zgadywanka 1–4 | complete — all 35 scenes, counters and feedback |
 | Audio | WAV one-shots + spoken task cues (SDL3_mixer), looping shuffled MIDI playlists (the disc `.MID` files on an emulated OPL3 FM chip, every platform); one spoken cue at a time, while short SFX such as the wrong-answer buzz may mix over speech |
 | Video (AVI) | complete — Cinepak/MSVideo1/Indeo3 decoded by FFmpeg into the `TEkran` rect, with audio |
-| Cursors (`PEDZEL`, `LIT_*`) | read from the user's `ABC.EXE` at run time, coloured by the Windows AND/XOR rule and drawn into the picture (they scale with it); the maze letter is the scene's `LIT_*` cursor |
+| Cursors (`PEDZEL`, `LIT_*`) | read from the user's `ABC.EXE` at run time, coloured by the Windows AND/XOR rule and drawn into the picture (they scale with it); the component under the pointer selects it (the brush only over the colouring area); the carried maze letter is the scene's `LIT_*` cursor |
 | Printing | exports a PNG instead of GDI printing |
 | Android | Gradle/NDK port with first-run CD-data import, touch controls, decode-only FFmpeg and the same OPL3 FM music |
 
@@ -352,9 +352,9 @@ turns off a single one:
   targets; the syllable strip, letter highlights, object highlight and the
   larger train icon are hover-only overlays. TV media buttons have no hover
   change, but a click switches that button to its pressed/active frame; the
-  four buttons are mutually exclusive. Unlike the original (which kept the
-  last button pressed), the button is released when the clip ends or is
-  dismissed, so it visibly offers itself for another playback. The title is
+  three media buttons are mutually exclusive. When the clip ends the buttons
+  are released and the music starts again with a new random track
+  (`aviNotify`, `ABC.EXE` 1000:0e89). The title is
   whole at rest and separates
   into syllables (`CYM BAL KI`) only while hovered. The syllable strip is a
   separate pre-rendered bitmap blitted at native size, not runtime text; its
@@ -379,9 +379,9 @@ turns off a single one:
   the pointer arrives. MIDI music runs independently.
 * **Video/audio:** video frames are scheduled by PTS so long clips stay in
   sync with their audio; leaving a scene or closing a video stops its sound.
-  TV and credits videos pause the background MIDI playlist (including any
-  buffered synth notes) and resume it at the same tick when playback ends or
-  the clip is dismissed. While a video is active its soundtrack is exclusive:
+  TV and credits videos stop the background MIDI playlist; when a TV clip
+  ends, a new random track starts (the original's `PlayRandom`); dismissing
+  a clip with ESC (a port addition) resumes the interrupted track. While a video is active its soundtrack is exclusive:
   speech and SFX requests are ignored, and generic stop-all operations cannot
   stop the video track.
 * **Activity completion:** a solved game now stays on its completed screen;
@@ -537,9 +537,11 @@ user's executable at run time; nothing extracted from the EXE is stored in
 the repository. Cursor pixels follow the Windows rule (AND 0 + XOR 0 black, AND 0 + XOR 1
 white, AND 1 transparent; no disc cursor uses the inverting combination), and
 the port draws them into the 640×480 picture, so they scale with it; saved
-pictures and screenshots leave them out. The brush shows while a colouring page
-is open (it loads `PEDZEL`); other scenes use the system arrow, which stands in
-for Windows' own arrow (not on the disc). In the maze, `TLoadCursors` loads the
+pictures and screenshots leave them out. `TLoadCursors` loads its `Kursory`
+names as cursors `OdNumeru`, `OdNumeru`+1, … (1008:3355), and the component
+under the pointer selects one through its `Cursor` property: the brush shows
+only over the colouring area (`HSMalowanka.Cursor = 1`); elsewhere the system
+arrow stands in for Windows' own arrow (not on the disc). In the maze, `TLoadCursors` loads the
 word's letter cursor and `TLabirynt` names it as its object
 (`_KursorObiekt = 1`): while the letter is carried it is the cursor; at rest
 `TLabirynt` draws its own masked `_BMP` letter.
