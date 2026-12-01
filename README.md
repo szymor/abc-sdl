@@ -24,7 +24,7 @@ The reverse-engineering specification this port is based on lives in
 | Scene manager | complete — ID-driven navigation, 640×480 logical canvas, letterboxed scaling |
 | Splash (Winietka) | complete — 4 s timer, click to skip, plays `WAV/00.WAV` |
 | Train hub (Ciuchcia) | complete — 24 calibrated wagon hitboxes, edge scrolling, persistent scroll position, mouse wheel, exit, credits video |
-| Letter playground (Literka) | complete — hover-reveal objects, all 24 letters, touch-friendly reveal-first click |
+| Letter playground (Literka) | complete — hover-reveal objects, all 24 letters; touch reveals with a first tap (`src/touch.c`) |
 | Word screen (Telewizorek) | complete — titles, sprites, word arrows, letter buttons, train icon, MIDI |
 | Colouring book (Kolorowanka) | complete — 14-colour palette with normal/selected swatch shapes, centre sampling, line-mask flood fill, reset, PNG export |
 | Puzzle (Puzzle) | complete — drag or click-to-place, index pairing, completion |

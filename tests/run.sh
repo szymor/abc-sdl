@@ -158,6 +158,40 @@ SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --original --script "$TMP/ori
 "$BIN" --list-fixes --original | grep -q "^iglo  *off"
 echo "   content anomalies back, auto-return, all 294 scenes render; fix NAME on works"
 
+echo "== touch mapping"
+# src/touch.c maps finger gestures onto the mouse model: reveal-first taps in
+# the letter playground, drag-scrolling the train, and a maze target that the
+# letter keeps heading for after the finger lifts.
+cat > "$TMP/touch.txt" <<'EOF'
+scene 2003
+wait 100
+tap 382 167
+wait 200
+dump
+tap 382 167
+wait 200
+dump
+scene 1001
+wait 100
+tdown 400 380
+tmove 300 380
+tmove 100 380
+tup
+wait 100
+dump
+scene 14016
+wait 100
+tap 150 300
+wait 1500
+dump
+EOF
+SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --script "$TMP/touch.txt" > "$TMP/touch.log" 2>&1
+grep -q "^scene=2003 " "$TMP/touch.log"               # first tap only reveals
+grep -q "^scene=3014 " "$TMP/touch.log"               # second tap opens the word
+grep -q "^scene=1001 .*scroll=300" "$TMP/touch.log"   # drag scrolled the train
+grep -q "^scene=14016 .*player=150,300" "$TMP/touch.log"  # letter reached the tap
+echo "   reveal-first tap, train drag and maze target work through the mapping"
+
 echo "== viewer"
 SDL_VIDEODRIVER=dummy "$BIN" --data "$DATA" --mute --view 3046/rzecz --out "$TMP/view.png" \
     > "$TMP/view.log" 2>&1
@@ -668,7 +702,10 @@ ABC_DEBUG=1 SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy "$BIN" \
     --data "$DATA" --script "$TMP/altvoice.txt" > "$TMP/altvoice.log" 2>&1
 TITLE_VOICES=$(awk '/word voice sylaby/{print $NF}' "$TMP/altvoice.log" | tr '\n' ' ')
 OBJECT_VOICES=$(awk '/word voice rzecz/{print $NF}' "$TMP/altvoice.log" | tr '\n' ' ')
-if [ "$TITLE_VOICES" != "first second " ] || [ "$OBJECT_VOICES" != "first second " ]; then
+# Script clicks hover first, like a real mouse: the title and object are in
+# their hovered state, so the first click plays that state's take (the
+# second recording) and the next one switches.
+if [ "$TITLE_VOICES" != "second first " ] || [ "$OBJECT_VOICES" != "second first " ]; then
     echo "word title/object clicks did not alternate K/M recordings" >&2
     grep "word voice" "$TMP/altvoice.log" >&2 || true
     exit 1

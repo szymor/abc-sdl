@@ -101,7 +101,6 @@ typedef struct Comp {
     bool found, placed, selected, hover_lock, correct, disabled;
     bool hover_only;          /* word screen overlay: draw only while hovered */
     bool baked_overlay;       /* clickable sprite already present in tlo */
-    uint64_t touch_preview_until; /* touch: keep a hover/preview frame visible */
     int placed_by;            /* Skladanka: source part currently in this slot */
     bool hover_wave_pending;
     uint64_t hover_wave_at;
@@ -190,11 +189,12 @@ typedef struct Scene {
     const SceneCursor *cursor;        /* pointer cursor, NULL = system arrow */
     const SceneCursor *object_cursor; /* TLabirynt _KursorObiekt: the maze letter */
     bool mouse_down;
-    bool touch_mode;
+    /* The input cannot hover (touch).  Port additions for such input: the
+       pencils stay raised and hover cues are not spoken.  Every gesture
+       (reveal-first taps, drags, targets) is mapped in src/touch.c. */
+    bool no_hover;
 
     /* Labirynt: touch target (kept after the finger lifts). */
-    int maze_target_x, maze_target_y;
-    bool maze_target_active;
 
     SDL_Renderer *renderer;
 } Scene;
@@ -208,9 +208,15 @@ void scene_render(Scene *s);
 bool scene_click(Scene *s, int x, int y);
 void scene_mouse_down(Scene *s, int x, int y);
 void scene_mouse_up(Scene *s, int x, int y);
-void scene_set_touch_mode(Scene *s, bool touch);
-bool scene_touch_reveal(Scene *s, int x, int y);
-int scene_hit_touch_index(Scene *s, int x, int y, int slop);
+/* Click with an explicit hit component (NULL: none), for input mappings
+   that choose the component themselves (src/touch.c). */
+bool scene_click_hit(Scene *s, int x, int y, Comp *hit);
+/* The pointer moved to mouse_x/mouse_y: update hover states now. */
+void scene_pointer_moved(Scene *s);
+void scene_set_no_hover(Scene *s, bool no_hover);
+/* Nearest interactive component within `slop` logical pixels (exact hits
+   first, in z-order); -1 if none. */
+int scene_hit_near(Scene *s, int x, int y, int slop);
 void modules_mouse_down(Scene *s, int x, int y);
 void modules_mouse_up(Scene *s, int x, int y);
 
@@ -227,7 +233,6 @@ void scene_request(Scene *s, int id);
 void scene_complete(Scene *s, int delay_ms);
 void scene_toast(Scene *s, const char *msg, int ms);
 void scene_set_player(Scene *s, int x, int y);
-void scene_set_maze_target(Scene *s, int x, int y);
 void scene_shutdown_cursors(void);
 /* Draw the scene's custom cursor at the pointer into the current target
    (the 640x480 canvas); nothing for the system arrow or touch input. */
@@ -239,9 +244,9 @@ SDL_Surface *scene_bmp_surface(DfmValue *v);
 void modules_setup(Scene *s, const char *data_root);
 void modules_update(Scene *s, float dt);
 void modules_save_train_scroll(Scene *s);
-bool modules_train_touch_down(Scene *s, int x, int y);
-void modules_train_touch_move(Scene *s, int x, int y);
-bool modules_train_touch_up(Scene *s, int x, int y);
+/* Train hub: is (x, y) on the wagon strip; scroll it to `scroll` (clamped). */
+bool modules_train_strip_at(Scene *s, int x, int y);
+void modules_train_scroll_to(Scene *s, int scroll);
 bool modules_click(Scene *s, int x, int y, Comp *hit);
 void modules_render_overlay(Scene *s);
 const char *scene_word_title(int word);

@@ -145,16 +145,21 @@ notices of the bundled code are packed into the APK under `assets/licenses/`.
 * **Landscape**, 4:3 stage, letterboxed and safe-area aware.
 * There is no persistent Android-only HUD or side rail; the game uses the
   whole stage, like the original and the desktop port.
-* The original pencil toolbar is always raised in touch mode.
-* **Tap** = click.  **Press** = hover (word-screen syllables/highlights).
+* All touch handling is one mapping onto the original's mouse model,
+  `src/touch.c` (a port addition); the game engine itself only knows the
+  mouse, plus one "input cannot hover" flag that keeps the pencil toolbar
+  raised and silences hover cues.
+* **Tap** = click, aimed at the nearest component within 14 px.  **Press** =
+  hover (word-screen syllables/highlights); hover-only overlays stay up for
+  2.5 s after a tap.
 * **Swipe/drag the train** to scroll; tapping a wagon opens it.
-* **Letter playground:** first tap reveals a hidden object; second tap opens
-  its word.
+* **Letter playground:** the first tap on a hidden object hovers it for 5 s
+  (its picture and hover sound, as with a mouse); a second tap opens its word.
 * **Puzzle:** tap a piece, then tap its slot; dragging also works.
 * **Maze:** tap or drag to set a destination; the letter walks there and the
   target is marked with a ring.
-* **Colouring palette / spot-the-difference:** nearest-hit touch logic with a
-  small slop, because the original targets are small.
+* Scripts can drive the mapping (`tap`, `tdown`, `tmove`, `tup`), so it is
+  tested on the desktop too (`tests/run.sh`, "touch mapping").
 * Android Back/gesture: closes overlays, then goes back, then requires a second
   back within 2 seconds to exit.
 * Backgrounding pauses music and the game; returning to the foreground resumes

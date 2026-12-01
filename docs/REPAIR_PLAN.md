@@ -215,8 +215,15 @@ reference.
 
 ### R5 — Display and input fidelity
 
-*Status 2026-12-01: parts 1–3 of 4 done (port-fix switches; display decision and scaling;
-cursors).* Part 3: the old SDL cursor path swapped black and white (the XOR bit went into SDL's
+*Status 2026-12-01: done (port-fix switches; display decision and scaling; cursors; touch).*
+Part 4: all gesture logic left the engine for `src/touch.c` (reveal-first taps with a 5 s hover
+hold, 2.5 s overlay hold, 14 px tap slop through `scene_click_hit`, train drag through
+`modules_train_scroll_to`, maze target as a pointer that stays after the finger lifts, its ring);
+the engine keeps one neutral flag, `no_hover`, for two marked aids (raised pencils, no hover
+cues). The engine no longer reveals an unhovered letter object on click; script `click` now
+hovers first, as a real mouse does, which put the word-voice test on the true first-click take.
+Scripts drive touch with `tap`/`tdown`/`tmove`/`tup`. Change for touch users: the first tap on a
+letter object plays its hover sound, not the word recording (that comes with the opening tap). Part 3: the old SDL cursor path swapped black and white (the XOR bit went into SDL's
 data bit); `ne_cursor_rgba` now applies the Windows AND/XOR rule (PEDZEL: 98 black, 110 white,
 816 transparent; no disc cursor uses "invert"), and cursors are textures drawn into the picture,
 after the PNG export so saved pictures stay cursor-free. Data shows the maze letter is a cursor:
@@ -230,7 +237,7 @@ basis of each off-state; every fix's code path is gated; `--original` turns them
 Zgadywanka 3 left-first, has no off-path yet and stays on, with a warning); `--list-fixes`,
 `fix.NAME=` in settings and `fix NAME on|off` in scripts. Tests: with `--original` the content
 anomalies return (ladybird clip, IGLO unreachable), finished games return, all 294 scenes render.
-Open: touch mapping in the front end. (Fixes stay on by default: owner decision.)
+(Fixes stay on by default: owner decision.)
 Decide indexed vs RGBA from a palette hash over all bitmaps (record the result). If one palette:
 own RLE8/8-bit DIB decoder (checked against Pillow) into an indexed 640×480 framebuffer, convert
 at presentation. Switch to `SDL_SetRenderLogicalPresentation` with integer and smooth options and

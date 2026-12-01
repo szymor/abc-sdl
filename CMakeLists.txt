@@ -70,6 +70,7 @@ set(ABC_SOURCES
   src/main.c
   src/clock.c
   src/fixes.c
+  src/touch.c
   src/settings.c
   src/viewer.c
   src/audio.c

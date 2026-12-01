@@ -130,6 +130,7 @@ static void scene_apply_cursor(Scene *s)
 void scene_render_cursor(Scene *s)
 {
     const SceneCursor *c = s->cursor;
+    if (!c || s->no_hover || s->mouse_x < 0 || s->mouse_y < 0)
         return;
     SDL_FRect dst = {(float)(s->mouse_x - c->hot_x), (float)(s->mouse_y - c->hot_y),
                      (float)c->w, (float)c->h};
@@ -1830,22 +1831,15 @@ void scene_set_player(Scene *s, int x, int y)
     s->player_init = true;
 }
 
-void scene_set_touch_mode(Scene *s, bool touch)
+void scene_set_no_hover(Scene *s, bool no_hover)
 {
-    s->touch_mode = touch;
-}
-
-void scene_set_maze_target(Scene *s, int x, int y)
-{
-    s->maze_target_x = x;
-    s->maze_target_y = y;
-    s->maze_target_active = true;
+    s->no_hover = no_hover;
 }
 
 /* Nearest interactive component within `slop` logical pixels.  Exact hits win
    in z-order; otherwise the nearest centre is used.  This is what makes small
    swatches, media buttons and Szczegoly ellipses usable with a fingertip. */
-int scene_hit_touch_index(Scene *s, int x, int y, int slop)
+int scene_hit_near(Scene *s, int x, int y, int slop)
 {
     for (int i = s->ncomps - 1; i >= 0; i--) {
         Comp *c = &s->comps[i];
@@ -1887,25 +1881,6 @@ int scene_hit_touch_index(Scene *s, int x, int y, int slop)
         }
     }
     return best;
-}
-
-/* Touch has no hover phase.  The first tap on a hidden letter-playground
-   object reveals it (and plays its voice); a second tap opens the word. */
-bool scene_touch_reveal(Scene *s, int x, int y)
-{
-    if (s->module != 2)
-        return false;
-    int idx = scene_hit_touch_index(s, x, y, 14);
-    if (idx < 0)
-        return false;
-    Comp *c = &s->comps[idx];
-    if (c->state != ST_NORMAL || comp_frame_selector(c) >= 0)
-        return false;
-    comp_play_click(s, c);
-    c->state = ST_ABNORMAL;
-    c->touch_preview_until = s->now + 5000;
-    play_state_wave(s, c, ST_ABNORMAL);
-    return true;
 }
 
 void scene_mouse_down(Scene *s, int x, int y)
@@ -1958,6 +1933,13 @@ uint32_t scene_sample_bmp(DfmComponent *src)
     return best | 0xFF000000u;
 }
 
+static void hover_update(Scene *s);
+
+void scene_pointer_moved(Scene *s)
+{
+    hover_update(s);
+}
+
 static void hover_update(Scene *s)
 {
     int hit = scene_hit_index(s, s->mouse_x, s->mouse_y);
@@ -1965,10 +1947,7 @@ static void hover_update(Scene *s)
         Comp *c = &s->comps[i];
         if (c->hover_lock)
             continue;
-        bool hold = s->touch_mode && c->touch_preview_until > s->now;
-        bool over = (i == hit) || hold;
-        if (!over && c->touch_preview_until && c->touch_preview_until <= s->now)
-            c->touch_preview_until = 0;
+        bool over = i == hit;
         if (over && c->move_to_abnormal && c->state == ST_NORMAL)
             comp_set_state(s, c, ST_ABNORMAL);
         else if (!over && c->move_to_normal && c->state == ST_ABNORMAL)
@@ -1982,8 +1961,8 @@ static void hover_wave_update(Scene *s)
         Comp *c = &s->comps[i];
         if (!c->hover_wave_pending)
             continue;
-        if (s->touch_mode) {
-            c->hover_wave_pending = false;
+        if (s->no_hover) {
+            c->hover_wave_pending = false;   /* port addition: no hover cues */
             continue;
         }
         if (c->state != ST_ABNORMAL) {
@@ -2077,8 +2056,8 @@ void scene_update(Scene *s, float dt)
             if (c->cls != CC_WYSUN)
                 continue;
             bool over = comp_contains(s, c, s->mouse_x, s->mouse_y);
-            if (s->touch_mode)
-                over = true; /* crayons are always raised for touch */
+            if (s->no_hover)
+                over = true; /* port addition: crayons stay raised without hover */
             float target = over ? 0.0f : (float)c->slide_max;
             float step = (float)c->slide_speed * 100.0f * dt;
             if (step < 1.0f)
@@ -2316,34 +2295,17 @@ bool scene_click(Scene *s, int x, int y)
         release_media_buttons(s);
         return true;
     }
-    Comp *hit = s->touch_mode ? NULL : scene_hit(s, x, y);
-    if (s->touch_mode) {
-        int ti = scene_hit_touch_index(s, x, y, 14);
-        if (ti >= 0)
-            hit = &s->comps[ti];
-    }
+    return scene_click_hit(s, x, y, scene_hit(s, x, y));
+}
+
+bool scene_click_hit(Scene *s, int x, int y, Comp *hit)
+{
     if (getenv("ABC_DEBUG"))
         fprintf(stderr, "scene click %d,%d -> %s\n", x, y, hit ? hit->name : "-");
     if (modules_click(s, x, y, hit))
         return true;
     if (!hit)
         return false;
-
-    /* Touch/no-hover aid: the letter playground objects are invisible until
-       hovered. A direct first click reveals the object instead of leaving. */
-    if (s->module == 2 && hit->state == ST_NORMAL && comp_frame_selector(hit) < 0) {
-        comp_play_click(s, hit);
-        hit->state = ST_ABNORMAL;
-        hit->touch_preview_until = s->now + 5000;
-        play_state_wave(s, hit, ST_ABNORMAL);
-        return true;
-    }
-
-    if (s->touch_mode && hit->hover_only) {
-        hit->touch_preview_until = s->now + 2500;
-        if (hit->state == ST_NORMAL)
-            comp_set_state(s, hit, ST_ABNORMAL);
-    }
 
     comp_play_click(s, hit);
     CompState old = hit->state;

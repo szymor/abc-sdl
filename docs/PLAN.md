@@ -29,6 +29,7 @@ alters these. The conformance review and repair steps R0–R9 are in
 | 5 | Widgets | Done (crayon toolbar, palette, puzzle tray) |
 | 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors drawn into the picture with correct colours, maze uses `LIT_*` (R5); settings file done (R6); licence notices in the app missing (R9) |
 | 7 | Regression harness against the original | Not started (R8). Self-consistency tests in `tests/run.sh` run on a virtual clock and repeat exactly; `tools/check` adds sanitizers and fuzzing (R7, 2026-12-01). |
+| R | Repair steps R0–R9 | R0, R1, R2, R6, R7, R5 done (2026-12-01); next R8, R3, R4, R9 (owner's order); R1.5 history rewrite waits for the owner |
 
 ## Risks
 

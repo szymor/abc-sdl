@@ -7,6 +7,7 @@
 #include "fixes.h"
 #include "rng.h"
 #include "settings.h"
+#include "touch.h"
 #include "viewer.h"
 #include "util.h"
 
@@ -20,15 +21,6 @@
 #include <strings.h>
 #include <sys/stat.h>
 
-typedef struct {
-    bool active;
-    SDL_FingerID finger;
-    float down_x, down_y;
-    int lx, ly;
-    bool dragged;
-    bool reveal_only;
-    bool train_gesture;
-} TouchState;
 
 typedef struct {
     const char *data_root;
@@ -288,7 +280,8 @@ static void usage(void)
          "  --out FILE        output PNG for --shot, or for --view (one view, then exit)\n"
          "  --script FILE     run a script, one command per line: scene ID, render,\n"
          "                    move X Y, click X Y, down X Y, up X Y, wait MS,\n"
-         "                    shot FILE, dump, player X Y, seed N, fix NAME on|off;\n"
+         "                    shot FILE, dump, player X Y, seed N, fix NAME on|off,\n"
+         "                    tap X Y, tdown X Y, tmove X Y, tup (touch input);\n"
          "                    time is virtual\n"
          "                    (wait advances it without sleeping), seed fixed at 1\n"
          "  --help            this text\n"
@@ -498,6 +491,8 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
        long as the work, not the waits. */
     clock_use_virtual(10000);
     rng_seed(1);
+    TouchInput touch;   /* tap/tdown/tmove/tup drive the touch mapping */
+    touch_reset(&touch);
     int id = start;
     Scene *s = scene_load(r, root, addon, id);
     if (!s) {
@@ -534,6 +529,9 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
                 SCRIPT_ERROR("%s needs X Y", op);
             s->mouse_x = x;
             s->mouse_y = y;
+            /* A real mouse is over the target before it clicks: let the
+               engine see the pointer there first. */
+            scene_pointer_moved(s);
             if (strcmp(op, "click") == 0) {
                 scene_mouse_down(s, x, y);
                 scene_click(s, x, y);
@@ -544,12 +542,26 @@ static int run_script(SDL_Renderer *r, SDL_Texture *canvas, const char *root,
             } else if (strcmp(op, "up") == 0) {
                 scene_mouse_up(s, x, y);
             }
+        } else if (strcmp(op, "tap") == 0 || strcmp(op, "tdown") == 0 ||
+                   strcmp(op, "tmove") == 0) {
+            if (sscanf(p, "%*s %d %d", &x, &y) != 2)
+                SCRIPT_ERROR("%s needs X Y", op);
+            if (strcmp(op, "tmove") == 0) {
+                touch_move(&touch, s, x, y, (float)x, (float)y);
+            } else {
+                touch_down(&touch, s, 1, x, y, (float)x, (float)y);
+                if (strcmp(op, "tap") == 0)
+                    touch_up(&touch, s);
+            }
+        } else if (strcmp(op, "tup") == 0) {
+            touch_up(&touch, s);
         } else if (strcmp(op, "wait") == 0) {
             if (sscanf(p, "%*s %d", &ms) != 1 || ms < 0)
                 SCRIPT_ERROR("wait needs milliseconds");
             int steps = ms / 16;
             for (int i = 0; i < steps; i++) {
                 clock_advance(16);
+                touch_update(&touch, s);
                 scene_update(s, 0.016f);
                 audio_tick();
                 int nr = script_navigate(r, root, addon, &s, &id);
@@ -647,7 +659,7 @@ static uint64_t g_last_back_ms = 0;
 static void apply_input_mode(Scene *scene)
 {
     if (scene)
-        scene_set_touch_mode(scene, g_touch_input);
+        scene_set_no_hover(scene, g_touch_input);
 }
 
 static void toggle_fullscreen(SDL_Window *window)
@@ -884,7 +896,8 @@ int main(int argc, char **argv)
     bool running = true;
     int scene_id = opt.start_id;
     Scene *scene = NULL;
-    TouchState touch = {0};
+    TouchInput touch;
+    touch_reset(&touch);
     g_touch_input = platform_is_android();
     g_sound_on = !opt.mute;
     uint64_t last = SDL_GetTicksNS();
@@ -936,50 +949,23 @@ int main(int argc, char **argv)
                 break;
             }
             case SDL_EVENT_FINGER_DOWN: {
-                if (touch.active || !scene)
+                /* Touch gestures are mapped onto the mouse model in
+                   src/touch.c (a port addition). */
+                if (touch.active || !scene || g_paused)
                     break;
-                if (g_paused) {
-                    touch.active = true;
-                    touch.finger = ev.tfinger.fingerID;
-                    break;
-                }
                 SDL_Rect dst = fit_rect(window);
                 int lx = -1, ly = -1;
                 if (!map_touch(window, &dst, ev.tfinger.x, ev.tfinger.y, &lx, &ly))
                     break;
-                touch.active = true;
-                touch.finger = ev.tfinger.fingerID;
-                log_info("touch down %d,%d", lx, ly);
-                touch.lx = lx;
-                touch.ly = ly;
                 int pw = 0, ph = 0;
                 SDL_GetWindowSizeInPixels(window, &pw, &ph);
-                touch.down_x = ev.tfinger.x * (float)pw;
-                touch.down_y = ev.tfinger.y * (float)ph;
-                touch.dragged = false;
-                touch.reveal_only = false;
-                touch.train_gesture = false;
                 g_touch_input = true;
-                scene_set_touch_mode(scene, true);
-                if (scene->module == 2) {
-                    /* Reveal-first: the first tap on a hidden object only
-                       reveals it; the next tap opens the word. */
-                    touch.reveal_only = scene_touch_reveal(scene, lx, ly);
-                }
-                if (!touch.reveal_only) {
-                    scene->mouse_x = lx;
-                    scene->mouse_y = ly;
-                    scene_mouse_down(scene, lx, ly);
-                    touch.train_gesture = modules_train_touch_down(scene, lx, ly);
-                    if (scene->module == 14)
-                        scene_set_maze_target(scene, lx, ly);
-                }
+                touch_down(&touch, scene, ev.tfinger.fingerID, lx, ly,
+                           ev.tfinger.x * (float)pw, ev.tfinger.y * (float)ph);
                 break;
             }
             case SDL_EVENT_FINGER_MOTION: {
-                if (!touch.active || ev.tfinger.fingerID != touch.finger || !scene)
-                    break;
-                if (g_paused || touch.reveal_only)
+                if (!touch.active || ev.tfinger.fingerID != touch.finger || !scene || g_paused)
                     break;
                 SDL_Rect dst = fit_rect(window);
                 int lx = -1, ly = -1;
@@ -987,58 +973,18 @@ int main(int argc, char **argv)
                     break;
                 int pw = 0, ph = 0;
                 SDL_GetWindowSizeInPixels(window, &pw, &ph);
-                float wx = ev.tfinger.x * (float)pw;
-                float wy = ev.tfinger.y * (float)ph;
-                float dx = wx - touch.down_x;
-                float dy = wy - touch.down_y;
-                if (dx * dx + dy * dy > 12.0f * 12.0f)
-                    touch.dragged = true;
-                touch.lx = lx;
-                touch.ly = ly;
-                scene->mouse_x = lx;
-                scene->mouse_y = ly;
-                if (touch.train_gesture)
-                    modules_train_touch_move(scene, lx, ly);
-                if (scene->module == 14)
-                    scene_set_maze_target(scene, lx, ly);
+                touch_move(&touch, scene, lx, ly, ev.tfinger.x * (float)pw, ev.tfinger.y * (float)ph);
                 break;
             }
             case SDL_EVENT_FINGER_UP:
-            case SDL_EVENT_FINGER_CANCELED: {
+            case SDL_EVENT_FINGER_CANCELED:
                 if (!touch.active || ev.tfinger.fingerID != touch.finger || !scene)
                     break;
-                if (g_paused) {
+                if (g_paused)
                     touch.active = false;
-                    break;
-                }
-                int lx = touch.lx, ly = touch.ly;
-                log_info("touch up %d,%d dragged=%d reveal=%d train=%d", lx, ly,
-                         (int)touch.dragged, (int)touch.reveal_only, (int)touch.train_gesture);
-                if (!touch.reveal_only && !touch.dragged) {
-                    if (touch.train_gesture) {
-                        modules_train_touch_up(scene, lx, ly);
-                        scene_mouse_up(scene, lx, ly);
-                    } else {
-                        scene_click(scene, lx, ly);
-                        scene_mouse_up(scene, lx, ly);
-                    }
-                } else {
-                    if (touch.train_gesture) {
-                        modules_train_touch_up(scene, lx, ly);
-                        scene_mouse_up(scene, lx, ly);
-                    } else {
-                        scene_mouse_up(scene, lx, ly);
-                    }
-                }
-                /* Finger lifted: there is no hover pointer any more.  Keep
-                   an explicit preview frame alive through touch_preview_until. */
-                scene->mouse_x = -1;
-                scene->mouse_y = -1;
-                touch.active = false;
-                touch.reveal_only = false;
-                touch.train_gesture = false;
+                else
+                    touch_up(&touch, scene);
                 break;
-            }
             case SDL_EVENT_KEY_DOWN:
                 /* Port additions (the original is mouse-only, docs/PLAN.md):
                    ESC/Android back, F11 or Alt+Enter fullscreen, F10 scaling,
@@ -1072,7 +1018,7 @@ int main(int argc, char **argv)
                 if (g_paused)
                     break;
                 g_touch_input = false;
-                scene_set_touch_mode(scene, false);
+                scene_set_no_hover(scene, false);
                 SDL_Rect dst = fit_rect(window);
                 map_mouse(&dst, ev.motion.x, ev.motion.y, &x, &y);
                 scene->mouse_x = x;
@@ -1123,8 +1069,10 @@ int main(int argc, char **argv)
         } else if (!g_background && g_paused) {
             leave_pause();
         }
-        if (!g_paused)
+        if (!g_paused) {
+            touch_update(&touch, scene);
             scene_update(scene, dt);
+        }
         audio_tick();
 
         /* Draw to the logical 640x480 canvas. */
@@ -1146,6 +1094,7 @@ int main(int argc, char **argv)
         /* Custom cursors go into the picture after the export above, so
            saved pictures and screenshots never contain the cursor. */
         scene_render_cursor(scene);
+        touch_render(&touch, scene);
 
         /* Present with aspect-preserving letterbox. */
         SDL_SetRenderTarget(renderer, NULL);
