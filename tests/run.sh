@@ -1211,4 +1211,67 @@ for want in "not allowed in a linux package: FRM/3016.FRM" \
 done
 echo "   package notices and allowlist ok; --licenses prints them; a polluted package fails"
 
+echo "== ESC in the real main loop (X11)"
+# Scripts bypass the main loop, so this drives the game on a private Xvfb
+# with xdotool: ESC from a letter back to the hub, ESC closing a playing
+# clip and then going back, and ESC twice at the hub quitting.  (ESC used
+# to free the scene and let the rest of the frame use it: a segfault.)
+if command -v Xvfb > /dev/null && command -v xdotool > /dev/null; then
+    exec 7> "$TMP/xvfb.fd"
+    Xvfb -displayfd 7 -screen 0 800x600x24 -ac -nolisten tcp > /dev/null 2>&1 &
+    XVFB=$!
+    trap 'kill "$XVFB" 2> /dev/null; rm -rf "$TMP"' EXIT
+    exec 7>&-
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ -s "$TMP/xvfb.fd" ] && break
+        sleep 0.5
+    done
+    XDISP=":$(cat "$TMP/xvfb.fd")"
+    esc_run() {   # esc_run NAME ACTIONS...: start at the hub, act, report
+        name=$1
+        shift
+        DISPLAY=$XDISP SDL_VIDEODRIVER=x11 SDL_AUDIO_DRIVER=dummy ABC_DEBUG=1 \
+            "$BIN" --data "$DATA" --scale 1 --start 1001 > "$TMP/esc-$name.log" 2>&1 &
+        pid=$!
+        win=""
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            sleep 0.5
+            win=$(DISPLAY=$XDISP xdotool search --pid "$pid" 2>/dev/null | tail -n 1)
+            [ -n "$win" ] && break
+        done
+        DISPLAY=$XDISP xdotool windowmove "$win" 0 0
+        sleep 1
+        for a in "$@"; do
+            case $a in
+            Escape) DISPLAY=$XDISP xdotool key --window "$win" Escape 2> /dev/null || true ;;
+            *,*) DISPLAY=$XDISP xdotool mousemove "${a%,*}" "${a#*,}" click 1 2> /dev/null || true ;;
+            esac
+            sleep 1.5
+        done
+        if kill -0 "$pid" 2> /dev/null; then
+            kill "$pid"
+            wait "$pid" 2> /dev/null || true
+            echo alive
+        else
+            rc=0
+            wait "$pid" || rc=$?
+            echo "exit $rc"
+        fi
+    }
+    [ "$(esc_run back 317,308 Escape)" = alive ]
+    [ "$(grep -c 'scene 1001 loaded' "$TMP/esc-back.log")" -eq 2 ]
+    [ "$(esc_run clip 317,308 300,400 354,400 Escape Escape)" = alive ]
+    grep -q "video frame" "$TMP/esc-clip.log"
+    [ "$(grep -c 'scene 2001 loaded' "$TMP/esc-clip.log")" -eq 2 ]
+    [ "$(esc_run quit Escape Escape)" = "exit 0" ]
+    # One ESC right after start only shows the "press again" toast.
+    [ "$(esc_run once Escape)" = alive ]
+    kill "$XVFB"
+    wait "$XVFB" 2> /dev/null || true
+    trap 'rm -rf "$TMP"' EXIT
+    echo "   ESC goes back, closes a clip, and quits only on the second press at the hub"
+else
+    echo "   (Xvfb or xdotool missing: skipped)"
+fi
+
 echo "all checks passed"

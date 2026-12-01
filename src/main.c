@@ -742,7 +742,7 @@ static void app_back(Scene **ps, int *scene_id, int *hist_n, int *history,
         return;
     }
     uint64_t now = SDL_GetTicks();
-    if (now - g_last_back_ms < 2000) {
+    if (g_last_back_ms && now - g_last_back_ms < 2000) {
         *running = false;
     } else {
         g_last_back_ms = now;
@@ -1097,7 +1097,14 @@ int main(int argc, char **argv)
             default:
                 break;
             }
+            /* ESC/back (app_back) and a render reset free the scene; the
+               next frame loads the new one before any further event, update
+               or drawing touches it. */
+            if (!scene)
+                break;
         }
+        if (!scene)
+            continue;
 
         uint64_t now = SDL_GetTicksNS();
         float dt = (float)(now - last) / 1e9f;
