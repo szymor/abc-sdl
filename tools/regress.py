@@ -133,6 +133,15 @@ class Original:
         open(os.path.join(self.game, 'ABC24.EXE'), 'wb').write(bytes(blob))
         # Win16 cannot start a program whose path exceeds a DOS command line,
         # so the game folder gets a drive letter of its own.
+        # Create the prefix first: a prefix folder without drive_c (e.g. one
+        # holding only dosdevices/) is taken as existing and never gets a C:.
+        if not os.path.isdir(os.path.join(self.prefix, 'drive_c')):
+            env = {k: v for k, v in os.environ.items() if k != 'DISPLAY'}
+            env.update(WINEPREFIX=self.prefix, WINEDEBUG='-all')
+            subprocess.run(['wineboot', '-i'], env=env, capture_output=True, timeout=300)
+            subprocess.run(['wineserver', '-w'], env=env, capture_output=True, timeout=300)
+            if not os.path.isdir(os.path.join(self.prefix, 'drive_c')):
+                sys.exit(f'{self.prefix}: wineboot did not create the prefix')
         dos = os.path.join(self.prefix, 'dosdevices')
         os.makedirs(dos, exist_ok=True)
         drive = os.path.join(dos, 'm:')
