@@ -3,22 +3,21 @@
     <string name="app_name">Moje Pierwsze ABC</string>
 
     <string name="setup_title">Moje Pierwsze ABC</string>
-    <string name="setup_intro">Ta aplikacja nie zawiera danych gry. Wybierz obraz własnej płyty CD (plik .iso, .mdf lub .bin; czytany bezpośrednio, bez kopiowania) albo folder wyodrębniony z płyty (folder „abc” z katalogami FRM, WAV, AVI i MIDI; zostanie skopiowany). Dodatek (zdjęcie igloo do słowa IGLO) jest dołączony do aplikacji.</string>
-    <string name="setup_pick_data">Wybierz folder z danymi (zostanie skopiowany)</string>
+    <string name="setup_intro">Aplikacja nie zawiera danych gry — potrzebna jest Twoja płyta CD. Najprościej wskazać obraz płyty (.iso, .mdf lub .bin) zapisany w telefonie; gra czyta go bezpośrednio. Możesz też wskazać folder z plikami wyodrębnionymi z płyty — zostanie skopiowany do pamięci aplikacji.</string>
+    <string name="setup_pick_data">Wybierz folder z danymi</string>
     <string name="setup_import">Importuj</string>
+    <string name="setup_import_hint">Naciśnij „Importuj”, aby skopiować dane do pamięci aplikacji.</string>
     <string name="setup_play">Graj</string>
-    <string name="setup_change">Zmień dane</string>
     <string name="setup_remove">Usuń dane z urządzenia</string>
+    <string name="setup_remove_confirm">Usunąć dane gry z tego urządzenia? Zaimportowana kopia zostanie skasowana, a wybór obrazu płyty zapomniany (sam plik obrazu pozostanie). Dane można później wskazać ponownie.</string>
     <string name="setup_cancel">Anuluj</string>
-    <string name="setup_ready">Dane są gotowe.</string>
-    <string name="setup_no_selection">Najpierw wybierz folder z danymi gry.</string>
+    <string name="setup_no_selection">Najpierw wybierz obraz płyty albo folder z danymi gry.</string>
     <string name="setup_importing">Importowanie…</string>
-    <string name="setup_import_done">Import zakończony.</string>
     <string name="setup_import_failed">Nie udało się zaimportować danych.</string>
-    <string name="setup_space_warning">Za mało miejsca. Potrzeba około 650 MB wolnego miejsca.</string>
+    <string name="setup_space_warning">Za mało miejsca. Potrzeba około %1$s wolnego miejsca.</string>
     <string name="setup_help_title">Jak przygotować dane?</string>
-    <string name="setup_help_text">Najprościej: skopiuj obraz płyty (np. ABC.mdf albo .iso) do pamięci telefonu i wskaż go przyciskiem „Wybierz obraz płyty”. Obraz z usługi w chmurze może nie dać się czytać bezpośrednio; wtedy skopiuj go do pamięci telefonu. Można też wyodrębnić płytę na komputerze (tools/extract_mdf.sh), skopiować folder „abc” na telefon i zaimportować go; folder powinien zawierać podkatalogi FRM, WAV, AVI i MIDI. Dodatki są dołączone do aplikacji i instalowane automatycznie.</string>
-    <string name="setup_pick_image">Wybierz obraz płyty (.iso, .mdf, .bin)</string>
+    <string name="setup_help_text">Obraz płyty: skopiuj plik (np. ABC.mdf albo .iso) do pamięci telefonu i wskaż go przyciskiem „Wybierz obraz płyty”. Obraz z usługi w chmurze może nie dać się czytać bezpośrednio.\n\nFolder z danymi: skopiuj na telefon pliki wyodrębnione z płyty. Folder musi zawierać katalogi FRM, WAV, AVI i MIDI; jego nazwa nie ma znaczenia. Można też wskazać folder nadrzędny, jeśli dane są w jego podfolderze „abc”.</string>
+    <string name="setup_pick_image">Wybierz obraz płyty</string>
     <string name="setup_checking_image">Sprawdzanie obrazu płyty…</string>
     <string name="setup_image_ready">Obraz płyty jest gotowy. Gra czyta go bezpośrednio.</string>
     <string name="setup_image_lost">Nie można otworzyć wybranego obrazu płyty (przeniesiony albo usunięty?). Wybierz go ponownie.</string>
@@ -28,7 +27,5 @@
     <string name="setup_keep">Zostaw</string>
     <string name="setup_licenses">Licencje i prawa autorskie</string>
     <string name="setup_licenses_missing">Brak pliku z licencjami w tej kompilacji.</string>
-    <string name="setup_manage_title">Dane gry</string>
-    <string name="setup_manage_intro">Dane gry są już zaimportowane. Możesz uruchomić grę, zmienić folder danych albo usunąć dane z urządzenia.</string>
-    <string name="setup_manage_text">Dane są już zaimportowane. Możesz uruchomić grę, zmienić folder danych lub usunąć dane z urządzenia.</string>
+    <string name="setup_manage_intro">Dane gry są gotowe. Możesz uruchomić grę, wskazać inne dane albo usunąć je z urządzenia.</string>
 </resources>

@@ -52,6 +52,7 @@ public class SetupActivity extends Activity {
     private Button pickImage;
     private Button importButton;
     private Button playButton;
+    private Button removeButton;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -129,8 +130,8 @@ public class SetupActivity extends Activity {
         importButton = button(R.string.setup_import, v -> startImport());
         root.addView(importButton, buttonParams());
 
-        Button remove = button(R.string.setup_remove, v -> confirmRemove());
-        root.addView(remove, buttonParams());
+        removeButton = button(R.string.setup_remove, v -> confirmRemove());
+        root.addView(removeButton, buttonParams());
 
         // Port addition (R9): licences of the bundled libraries and the
         // game-content note, from assets/THIRD-PARTY-NOTICES.txt.
@@ -336,6 +337,8 @@ public class SetupActivity extends Activity {
             }
             if (plan.error != null) {
                 sb.append('\n').append(plan.error);
+            } else {
+                sb.append('\n').append(getString(R.string.setup_import_hint));
             }
             summary.setText(sb.toString());
         } else {
@@ -348,6 +351,8 @@ public class SetupActivity extends Activity {
         pickImage.setEnabled(true);
         importButton.setVisibility(has && plan == null ? View.GONE : View.VISIBLE);
         playButton.setVisibility(has ? View.VISIBLE : View.GONE);
+        removeButton.setVisibility(has || ContentStore.hasImportedFolder(this)
+                ? View.VISIBLE : View.GONE);
         progress.setVisibility(View.GONE);
     }
 
@@ -365,7 +370,8 @@ public class SetupActivity extends Activity {
             StatFs stat = new StatFs(ContentStore.baseDir(this).getAbsolutePath());
             long available = stat.getAvailableBytes();
             if (available < required) {
-                toast(getString(R.string.setup_space_warning));
+                toast(getString(R.string.setup_space_warning, String.format(Locale.ROOT,
+                        "%.0f MB", (required - existing) / (1024.0 * 1024.0))));
                 return;
             }
         } catch (Exception ignored) {
@@ -419,7 +425,7 @@ public class SetupActivity extends Activity {
     private void confirmRemove() {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.setup_remove)
-                .setMessage("Usunąć zaimportowane dane gry z tego urządzenia? Będzie można zaimportować je ponownie.")
+                .setMessage(R.string.setup_remove_confirm)
                 .setNegativeButton(R.string.setup_cancel, null)
                 .setPositiveButton(R.string.setup_remove, (d, w) -> {
                     ContentStore.removeContent(this);

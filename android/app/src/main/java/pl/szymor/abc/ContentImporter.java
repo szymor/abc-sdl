@@ -118,9 +118,24 @@ final class ContentImporter {
                 plan.bytes += frm.bytes + wav.bytes + avi.bytes + midi.bytes;
             }
             if (plan.abc == null) {
-                plan.error = "W tym folderze nie ma danych gry (FRM/WAV/AVI/MIDI).";
+                plan.error = "W tym folderze nie ma danych gry (brak katalogu FRM).";
+                return plan;
+            }
+            StringBuilder missing = new StringBuilder();
+            for (String name : ABC_TREES) {
+                if (findChild(context, treeUri, plan.abc.docId, name) == null) {
+                    if (missing.length() > 0) {
+                        missing.append(", ");
+                    }
+                    missing.append(name);
+                }
+            }
+            if (missing.length() > 0) {
+                plan.error = "Brakuje katalogów: " + missing + ".";
+                plan.abc = null;
             } else if (plan.frmCount == 0) {
                 plan.error = "Folder FRM jest pusty.";
+                plan.abc = null;
             }
             return plan;
         } catch (Exception e) {
