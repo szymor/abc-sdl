@@ -305,7 +305,7 @@ self-check compares a pair that must differ and refuses to report if it matches.
 diff images go to `~/.cache/abc-sdl/regress/report/`. No mask was needed then (later screens mask Wine's wide-pen ellipses, see PLAN.md): the one-byte colour
 patch only changes the start-up branch, and no Wine-only pixel difference showed up.
 First run: 16 of 18 screens pixel-identical (the two known differences below were fixed in R3;
-the list has since grown to 25 screens, all matching on 2026-12-02); findings:
+the list has since grown to 27 screens, all matching on 2026-12-02); findings:
 - Puzzle slots were drawn with a 2-px frame outside their rectangle; the original draws them
   like `Canvas.Rectangle` (1-px black pen on the rectangle's edge, `Color` brush inside).
   Fixed.

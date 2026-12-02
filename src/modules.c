@@ -315,6 +315,8 @@ static void reset_game(Scene *s)
         c->placed_by = 0;
         c->hover_lock = false;
         c->hover_wave_pending = false;
+        c->direct_paint = 0;
+        c->direct_paint_bg = false;
         c->anim_playing = false;
         c->visible = c->visible0;
         if (c->cls == CC_ZAMIEN || c->cls == CC_WYSUN) {

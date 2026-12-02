@@ -41,6 +41,20 @@ screen word-3001 FTelewizorek
 click 317 308
 click 281 364            # record player (shown on hover)
 
+screen word-3001-train FTelewizorek
+click 317 308
+click 281 364
+move 90 440              # the big train icon
+rest 90 440
+note TZamienBMP.ToAbnormal paints at once (ABC.EXE 1010:051c -> 1010:0486): the train covers the letters below it in z-order
+
+screen word-3001-train-letter FTelewizorek
+click 317 308
+click 281 364
+move 90 440
+move 40 300              # then the capital letter: the train turns normal first, the letter paints over it
+rest 40 300
+
 screen zg1-15001 FZgadyw1
 click 317 308
 click 281 364

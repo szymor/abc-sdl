@@ -107,6 +107,11 @@ typedef struct Comp {
     bool found, placed, selected, hover_lock, correct, disabled;
     bool hover_only;          /* word screen overlay: draw only while hovered */
     bool baked_overlay;       /* clickable sprite already present in tlo */
+    /* TZamienBMP paints itself at once on a state change, over its
+       z-order neighbours: order of that paint (0 = none since the form
+       was drawn) and whether it was ToNormal's DrawBackground. */
+    unsigned direct_paint;
+    bool direct_paint_bg;
     int placed_by;            /* Skladanka: source part currently in this slot */
     bool hover_wave_pending;
     uint64_t hover_wave_at;
@@ -158,6 +163,7 @@ typedef struct Scene {
 
     uint64_t now;
     uint64_t start_time;
+    unsigned direct_paints;   /* counter for Comp.direct_paint */
 
     /* Colouring book */
     uint32_t *paint_px;

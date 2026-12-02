@@ -1429,6 +1429,15 @@ void comp_set_state(Scene *s, Comp *c, CompState st)
     if (c->state == st)
         return;
     c->state = st;
+    if (c->cls == CC_ZAMIEN && (st == ST_NORMAL || st == ST_ABNORMAL)) {
+        /* TZamienBMP.ToNormal/ToAbnormal (ABC.EXE 1010:04c2/051c) paint the
+           control at once through Paint (1010:0486 -> 1018:18a6), not by
+           invalidating it, so it lands over later siblings (the word
+           screen's big train over the letters).  ToNormal with a -2 normal
+           frame calls DrawBackground (+0x7c) instead. */
+        c->direct_paint = ++s->direct_paints;
+        c->direct_paint_bg = st == ST_NORMAL && c->normal == -2;
+    }
     if (c->cls == CC_WYSUN) {
         /* TWysunBMP (ABC.EXE 1008:37f1/378f/387d): hovering only starts the
            crayon rising; it turns abnormal, and speaks, when it reaches the
@@ -1654,15 +1663,17 @@ void scene_pointer_moved(Scene *s)
 static void hover_update(Scene *s)
 {
     int hit = scene_hit_index(s, s->mouse_x, s->mouse_y);
+    /* The previous hot spot gets MouseOut before the new one turns abnormal
+       (ABC.EXE 1018:2432), which orders their direct paints. */
     for (int i = 0; i < s->ncomps; i++) {
         Comp *c = &s->comps[i];
-        if (c->hover_lock)
-            continue;
-        bool over = i == hit;
-        if (over && c->move_to_abnormal && c->state == ST_NORMAL)
-            comp_set_state(s, c, ST_ABNORMAL);
-        else if (!over && c->move_to_normal && c->state == ST_ABNORMAL)
+        if (!c->hover_lock && i != hit && c->move_to_normal && c->state == ST_ABNORMAL)
             comp_set_state(s, c, ST_NORMAL);
+    }
+    for (int i = 0; i < s->ncomps; i++) {
+        Comp *c = &s->comps[i];
+        if (!c->hover_lock && i == hit && c->move_to_abnormal && c->state == ST_NORMAL)
+            comp_set_state(s, c, ST_ABNORMAL);
     }
 }
 
@@ -1943,6 +1954,57 @@ static void render_comp(Scene *s, Comp *c)
     SDL_RenderTexture(s->renderer, c->tex, &src, &dst);
 }
 
+static bool render_skipped(Scene *s, Comp *c)
+{
+    if (s->module == 10 && c->cls == CC_IMAGE)
+        return true; /* replaced by the paint canvas */
+    if (s->module == 11 && c->has_color && c->cls == CC_ZAMIEN &&
+        c->name[0] == 'p' && isdigit((unsigned char)c->name[1])) {
+        /* Once the matching piece is placed, drop the red cell and its
+           grid border so the picture shows through around the piece. */
+        int idx = atoi(c->name + 1);
+        char kn[8];
+        snprintf(kn, sizeof(kn), "k%02d", idx);
+        Comp *k = scene_find(s, kn);
+        if (k && k->placed)
+            return true;
+    }
+    return false;
+}
+
+static int cmp_direct_paint(const void *a, const void *b)
+{
+    unsigned x = (*(Comp *const *)a)->direct_paint, y = (*(Comp *const *)b)->direct_paint;
+    return x < y ? -1 : x > y;
+}
+
+/* Components that painted themselves since the form was drawn go over the
+   z-order picture in the order they painted (see comp_set_state). */
+static void render_direct_paints(Scene *s, int drag_idx)
+{
+    Comp **list = xmalloc((size_t)(s->ncomps + 1) * sizeof(Comp *));
+    int n = 0;
+    for (int i = 0; i < s->ncomps; i++) {
+        Comp *c = &s->comps[i];
+        if (c->direct_paint && i != drag_idx && !render_skipped(s, c))
+            list[n++] = c;
+    }
+    qsort(list, (size_t)n, sizeof(Comp *), cmp_direct_paint);
+    for (int i = 0; i < n; i++) {
+        Comp *c = list[i];
+        if (c->direct_paint_bg && c->state == ST_NORMAL) {
+            if (comp_drawable(c) && c->visible && !c->baked_overlay) {
+                SDL_FRect r;
+                comp_rect(s, c, &r);
+                draw_background_under(s, &r);
+            }
+        } else {
+            render_comp(s, c);
+        }
+    }
+    free(list);
+}
+
 void scene_render(Scene *s)
 {
     SDL_Renderer *r = s->renderer;
@@ -1957,21 +2019,10 @@ void scene_render(Scene *s)
         if (i == drag_idx)
             continue; /* drawn above the assembled picture */
         Comp *c = &s->comps[i];
-        if (s->module == 10 && c->cls == CC_IMAGE)
-            continue; /* replaced by the paint canvas */
-        if (s->module == 11 && c->has_color && c->cls == CC_ZAMIEN &&
-            c->name[0] == 'p' && isdigit((unsigned char)c->name[1])) {
-            /* Once the matching piece is placed, drop the red cell and its
-               grid border so the picture shows through around the piece. */
-            int idx = atoi(c->name + 1);
-            char kn[8];
-            snprintf(kn, sizeof(kn), "k%02d", idx);
-            Comp *k = scene_find(s, kn);
-            if (k && k->placed)
-                continue;
-        }
-        render_comp(s, c);
+        if (!render_skipped(s, c))
+            render_comp(s, c);
     }
+    render_direct_paints(s, drag_idx);
     if (drag_idx >= 0)
         render_comp(s, &s->comps[drag_idx]);
 

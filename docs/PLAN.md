@@ -28,7 +28,7 @@ alters these. The conformance review and repair steps R0–R9 are in
 | 4 | All content | Done: 294 scenes, all modules playable |
 | 5 | Widgets | Done (crayon toolbar, palette, puzzle tray) |
 | 6 | Polish: keyboard, cursors, settings, packaging | Partial: cursors drawn into the picture with correct colours, maze uses `LIT_*` (R5); settings file done (R6); notices in every package and in the app, package checks, decode-only FFmpeg on Windows (R9; first CI run pending) |
-| 7 | Regression harness against the original | Done (R8, 2026-12-01): `tools/regress.py` compares 25 screens (`tests/regress/screens.txt`) with the original under Wine: start screens and later states (placed puzzle piece and Skladanka parts, maze carry and drop, found difference, Zgadywanka 1 answer). All 25 match (rerun 2026-12-02); one Szczegoly screen masks two found-difference ellipses, where Wine's wide-pen ellipse rasteriser differs. The first run's two known differences (train hit boxes, hover under a still pointer) were fixed by R3. Self-consistency tests in `tests/run.sh` run on a virtual clock and repeat exactly; `tools/check` adds sanitizers and fuzzing (R7). |
+| 7 | Regression harness against the original | Done (R8, 2026-12-01): `tools/regress.py` compares 27 screens (`tests/regress/screens.txt`) with the original under Wine: start screens and later states (hovered word-screen train, placed puzzle piece and Skladanka parts, maze carry and drop, found difference, Zgadywanka 1 answer). All 27 match (rerun 2026-12-02); one Szczegoly screen masks two found-difference ellipses, where Wine's wide-pen ellipse rasteriser differs. The first run's two known differences (train hit boxes, hover under a still pointer) were fixed by R3. Self-consistency tests in `tests/run.sh` run on a virtual clock and repeat exactly; `tools/check` adds sanitizers and fuzzing (R7). |
 | R | Repair steps R0–R9 | R0–R9 done (2026-12-01; R9's CI parts run on the next push, which also replaces `latest`: owner decision); R1.5 history rewrite waits for the owner |
 
 ## Risks
@@ -36,7 +36,7 @@ alters these. The conformance review and repair steps R0–R9 are in
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Some game rules still come from observation, not code ("Claimed original, needs evidence" below) | Behaviour may differ from the original in untested paths | R3: trace the rules in `ABC.EXE`, label the evidence |
-| Pixel comparison covers 25 screens, mostly start states | Differences in other states (hover, finished games, video) go unnoticed | Extend `tests/regress/screens.txt` as R3 traces each rule; run `tools/regress.py` after every milestone |
+| Pixel comparison covers 27 screens, mostly start states | Differences in other states (hover, finished games, video) go unnoticed | Extend `tests/regress/screens.txt` as R3 traces each rule; run `tools/regress.py` after every milestone |
 | Output latency is taken as one device buffer (`SDL_GetAudioDeviceFormat`); the OS mixer's own latency is not reported | Picture can lead the sound by the system latency (tens of ms; more on some Android devices) | Measure on the Android test devices; add a latency setting if it shows |
 | Delphi 1 NE decompilation is hard; tool support is uncertain | R3 is slow | Start from DFM event-handler names and strings; trace only the rules the port needs |
 | Git history still contains the removed OGG and addon files; the public `latest` release holds them until the next push | Disc-derived content stays downloadable | The next push replaces `latest` with checked packages (owner decision 2026-12-01: CI job unchanged); the history rewrite waits for the owner (R1.5) |
@@ -110,6 +110,11 @@ a time, the maze exits, TV buttons released) were port fixes before R3 found the
   bitmap frame n. Bitmaps are opaque; only components with `_BMPMapGraph[Const]` are masked, as
   (background AND mask) OR frame (1018:0ee7). There is no colour key. `_BMPMapMouse` masks are
   for hit testing only, so the A playground pineapple draws its whole replacement patch.
+- **Hover paints at once** (`TZamienBMP.ToNormal/ToAbnormal` 1010:04c2/051c): a state change
+  calls Paint directly (1010:0486, 1018:18a6) instead of invalidating, so the control lands over
+  its later z-order siblings until the form is redrawn; ToNormal with a -2 normal frame draws the
+  background instead. The word screens' big train covers the bottom of the letters above it; the
+  previous hot spot turns normal before the new one turns abnormal (1018:2432).
 - **`TAnimujBMP`** stepping (1000:3a9d); Win16 timers at the 55 ms tick.
 - **Word title/object voices** (`THotSpot.Click` 1018:1deb): successive clicks alternate
   `_WaveClickFile2` and `_WaveClickFile` (the K and M recordings), starting with the second.
