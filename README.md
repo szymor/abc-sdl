@@ -32,7 +32,7 @@ The reverse-engineering specification this port is based on lives in
 | Spot the difference (Szczegoly) | complete — paired differences, highlights, completion |
 | Maze (Labirynt) | complete — traced `TLabirynt` drag: pick the letter up by moving over it on the path, carry it slowly, good/bad exits |
 | Zgadywanka 1–4 | complete — all 35 scenes, counters and feedback |
-| Audio | WAV one-shots + spoken task cues (SDL3_mixer), looping shuffled MIDI playlists (the disc `.MID` files on an emulated OPL3 FM chip, every platform); one spoken cue at a time, while short SFX such as the wrong-answer buzz may mix over speech |
+| Audio | WAV one-shots + spoken task cues (SDL3_mixer), MIDI playlists with a random pick after each track (the disc `.MID` files on an emulated OPL3 FM chip, every platform); one spoken cue at a time, while short SFX such as the wrong-answer buzz may mix over speech |
 | Video (AVI) | complete — Cinepak/MSVideo1/Indeo3 decoded by FFmpeg into the `TEkran` rect, with audio |
 | Cursors (`PEDZEL`, `LIT_*`) | read from the user's `ABC.EXE` at run time, coloured by the Windows AND/XOR rule and drawn into the picture (they scale with it); the component under the pointer selects it (the brush only over the colouring area); the carried maze letter is the scene's `LIT_*` cursor |
 | Printing | exports a PNG instead of GDI printing |
@@ -111,8 +111,7 @@ Development:
                   arrows step bitmaps and scenes, Space animates frames
 --shot ID         render one scene as the game draws it to a PNG and exit
 --out FILE        output PNG for --shot, or for --view (one view, then exit)
---script FILE     run a script: scene, render, move, click, down, up, wait,
-                  shot, dump, player (see Testing)
+--script FILE     run a script (commands: `abc-sdl --help`; see Testing)
 ```
 
 Numbers are checked (`--start abc` is an error, not scene 0). Format checks
@@ -122,22 +121,10 @@ the game log its decisions.
 
 ### Android
 
-The Android app contains **no original game data**.  On first launch it asks
-for a CD image of your disc (`.iso`, `.mdf`, `.bin`), which the engine reads in
-place with no copy, or for the extracted `abc/` folder, which it copies into
-app-private storage; then it runs the same native engine.  The `addon/` tree (project-made files only) is
-embedded in the APK and installed automatically; there is no separate add-on
-folder picker.
-
-```bash
-tools/fetch_android_deps.sh
-NDK=$ANDROID_HOME/ndk/28.2.13676358 tools/ndk-build-ffmpeg.sh
-cd android && ./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-See [`docs/ANDROID.md`](docs/ANDROID.md) for the content importer, developer
-shortcut (`adb push`), debug start scenes, touch controls and licensing notes.
+The Android app contains **no original game data**: on first launch it asks
+for a CD image of your disc or the extracted `abc/` folder, then runs the same
+native engine. Build steps, the content importer and touch controls are in
+[`docs/ANDROID.md`](docs/ANDROID.md).
 
 ### CI builds
 
@@ -183,8 +170,8 @@ heard in 1996 (owner decision, `docs/PLAN.md`). `src/midi.c` reads the files,
 instrument bank, and `src/opl.cpp` wraps the bundled ymfm emulator. The synth
 renders into its own SDL audio stream at the chip's 49716 Hz; SDL resamples it.
 Each track is played once and then followed by a randomly chosen track from
-the same playlist, so the music loops without repeating a fixed order (the
-original `TRandomMediaPlayer` rule is still to be traced, REPAIR_PLAN R3).
+the same playlist (repeats possible), with Delphi's own `Random`, as the
+original `TRandomMediaPlayer` does.
 
 `abc-tool render-midi FILE.MID OUT.wav` renders a song offline;
 `abc-tool dump-midi FILE.MID` prints its merged event list, which
@@ -225,8 +212,8 @@ The format readers (util, dfm, ne, bmp, wav, midi) build as the headless
 
 The engine mirrors the original's component semantics:
 
-* `_BMPNumerNormal/Abnormal/Special` frame selectors (`-2` hidden, `0` = first
-  frame, 1-based otherwise).
+* `_BMPNumerNormal/Abnormal/Special` frame numbers (`-2` nothing, `0` the
+  background, `-1/-3/-4` shapes in `Color`, 1-based bitmap frames otherwise).
 * `_AutoClickChange`, `_AutoMoveChange`, `_AutoClickExit`, `_ModalResult`.
 * `_WaveClickFile`, `_WaveClickFile2`, `_WaveAutoPlay`, embedded
   `_WaveNormal/_WaveAbnormal/Wave.Data`.
@@ -239,204 +226,30 @@ Navigation is exactly the original model: a clicked component returns
 
 ### Bitmaps and masks
 
-BMPs are decoded with SDL and uploaded as nearest-neighbour textures. 1-bpp
+BMPs are decoded by the port's own reader (`src/bmp.c`, checked against
+Pillow) and uploaded as nearest-neighbour textures. 1-bpp
 `_BMPMap*` blobs are parsed directly from their BMP payload so that palette
 quirks cannot flip the meaning of the mask:
 
-* the train's wagon hitboxes are derived from the 4050×145 mask (25 content
-  runs: locomotive + A…Z);
 * the maze's collision map is indexed top-down, matching its `wejscieX/Y`
   entrance coordinates; white is walkable floor and black is wall;
-* sprite masks are used for mouse hit testing when they form a silhouette;
-* Skladanka placed parts use their mask as an alpha silhouette; the mask
-  palette is inspected because most use white=0/black=1 but some (AUTO `m4`)
-  store the black silhouette in palette slot 0.
+* `_BMPMapMouse` masks are used for hit testing, `_BMPMapGraph[Const]` masks
+  for drawing; a mask pixel is solid where it is black, whatever palette slot
+  holds black (most masks use slot 1, some, such as AUTO `m4`, slot 0).
 
 ---
 
 ## Content fidelity
 
-The port follows the original disc's data, with the explicitly requested
-navigation/media fixes listed below:
+The port follows the original's data and the rules traced in its code. Where
+it differs, the change is a **port fix** (switchable, on by default) or a
+marked **port addition**. `abc-sdl --list-fixes` lists the fixes with the
+evidence for the original behaviour; `--original` turns them all off, and
+`fix.NAME=0` in `settings.ini` turns off a single one.
 
-* word 113 does not exist;
-* YETI is still word 135, after the Z words;
-* unused letter hotspots in the other letters keep their fallback links to
-  words 1/5.
-
-Requested fixes that are active by default. Each is a switchable port fix
-(`abc-sdl --list-fixes` shows them with the evidence for the original
-behaviour); `--original` turns them all off, `fix.NAME=0` in `settings.ini`
-turns off a single one:
-
-* **IGLO navigation:** the I word arrows are re-linked through IGLO (3046), so
-  it is reachable by default; the arrow click sounds are re-pointed to IGLO's
-  own samples (`46cm`/`46ck`), not the old IREK/IGŁA targets. The word screen
-  and puzzle already exist; its photo (`46_2.AVI`) is missing from the disc
-  and is built at run time (see "Absent/reused clips"). The I letter
-  playground has a hotspot over the baked igloo. Hovering it shows the IGLO
-  word-screen object's hover picture (`FRM/3046.FRM`, component `rzecz`),
-  scaled into the igloo's place in the scene's palette, with the needle of
-  the IGŁA word screen (`FRM/3047.FRM`) drawn over the scene's own needle,
-  and plays that object's 0.3 s cue; clicking it opens IGLO.
-  The picture is rebuilt from the user's disc by `build_iglo_hover` in
-  `src/scene.c`.
-* **Word-entry audio:** clicking a word-screen arrow or a letter-playground
-  object plays the target word's click WAV. That WAV is no longer stopped by
-  the immediately following scene change, so the recording is actually audible
-  before the next word appears.
-* **Word title/object voice alternation (original, `THotSpot.Click`
-  1018:1deb):** successive clicks alternate `_WaveClickFile2` and
-  `_WaveClickFile` (the K and M recordings), starting with the second. Two
-  scenes that reference only one take (`3030`, `3070`) use the sibling K/M WAV
-  file (port fix `duplicate-take`).
-* **SOK juice glass:** exactly three of the six visible items are correct.
-  Correct picks replace the glass with the matching juice; wrong picks show
-  the upside-down empty glass but do not count toward completion. After
-  completion, valid fruits remain clickable and still refill the glass.
-* **OWOCE per-item audio:** each correct fruit uses its own click sample
-  (`29a`–`29c`); the generic `waveOK` is used only for Zg4 items without a
-  per-item voice.
-* **FOKA balls:** only the two seals with letter-bearing balls (`o4`, `o5`)
-  count. Wrong balls show the no-ball mistake patch, do not count, and do not
-  play the correct-object explanation; the two correct seals use `s03dz` as
-  the completion cue.
-* **TELEFON matching:** matching a left handset to its right phone removes
-  the handset patch and shows the phone patch; this is a static frame swap,
-  not an animation. Object hitboxes are the component rectangles; TELEFON does
-  not use bitmap mouse masks.
-* **Zgadywanka 3 selection (traced, 1000:3054/30cd):** a left object is
-  selected (its red-outline abnormal frame, `wave`); a right object pairs only
-  if its partner is the selected one, which turns both special and locks
-  them (`waveOK`, the counter). A right object without its partner selected,
-  a paired object or the background plays `WaveZle` and keeps the selection.
-* **Maze (traced, `TLabirynt` 1008:02a5):** moving the pointer over the
-  resting letter on the path picks it up (the cursor becomes the letter); it
-  follows while the pointer stays on the path and moves at most
-  `_MaxPredkosc` px per move, otherwise it drops where it was. Carrying it
-  into the good exit shows `element`; a wrong exit drops it there. The exits
-  ignore clicks.
-* **Letter-playground object hover:** `_BMPMapMouse` masks are used for hit
-  testing only, not as sprite alpha. Hovering the A playground pineapple now
-  draws its complete replacement patch instead of compositing the new fruit
-  over the baked one.
-* **YETI navigation:** YETI is the only Y word, so its two arrow hotspots are
-  inactive instead of inventing a destination (the shipped data points them
-  back at 3135). The arrow artwork is baked into `tlo`; it is left visible,
-  but the controls cannot be clicked. The six bogus fallback hotspots in the Y
-  letter scene (2023) are hidden and inactive.
-* **Absent/reused clips:** a film/photo button is enabled only if the clip
-  belonging to that word (`<word>_1.AVI` / `<word>_2.AVI`) exists. This
-  disables `4_1` and `135_1` and also stops words 6 and 135 from playing the
-  unrelated `9_2.AVI` (the ladybird) through their photo buttons. The IGLO
-  photo `46_2.AVI` is missing from the disc; a port addition builds it at run
-  time from the CC BY photo in `addon/IGLO/` and the TV border common to the
-  disc's photo stills (`src/recipes.c`), shown silently for 5 s. Disabled buttons use the
-  flat yellow placeholder baked into `tlo`; no translucent hotspot tint is
-  drawn over it.
-* **Drawing (traced, `ABC.EXE` 1018:138b):** a component draws by its current
-  frame number: -2 nothing, 0 the background picture under it, -1 a
-  `Canvas.Rectangle` (1-px black pen, `Color` brush: the red puzzle slots),
-  -3/-4 a 4-px rectangle/ellipse outline in `Color` (Szczegoly's found
-  differences), n bitmap frame n. Bitmaps are opaque; only components with
-  `_BMPMapGraph`/`_BMPMapGraphConst` are masked, as (background AND mask) OR
-  frame (1018:0ee7). There is no colour key (no magenta or black keying).
-* **Crayon toolbar:** `kHelp`, `kReset`, `kPrint` and `kBack` animate
-  independently, not as a batch. Each starts hidden with its triangular tip
-  visible (`_DoKiedyWsowac` pixels), rises when hovered, and slides back down
-  when the pointer leaves.
-* **Task instructions:** entering a game scene plays the same spoken cue as
-  its HELP pencil (`WAV/01.WAV`, `02.WAV`, …), and HELP now reliably replays
-  it instead of the generic sound.
-* **Reset:** the `kReset` pencil resets the activity and then speaks the same
-  rules cue as HELP. It no longer replays its own shorter hover phrase.
-* **Puzzle feedback:** placing each piece plays a short placement click; the
-  long spoken congratulation (`_WaveLicznik`, `02a.wav`) plays only once,
-  when the last piece is in place. A piece dropped on the wrong slot returns
-  to its normal tray frame and stays retryable; clicking it again selects it
-  and restores normal interaction (no permanent gray state).
-* **Layout and word-screen overlays:** `Align=alClient` backgrounds use their
-  native 640×480 bitmap; several scenes keep a stale 648×488 design size in the
-  DFM, but the artwork is 640×480. Word and letter forms are positioned at
-  origin `(0,0)`. `tlo` already contains the whole word, both `Aa` forms, the
-  object, arrows, media buttons and train icon. The arrows are invisible click
-  targets; the syllable strip, letter highlights, object highlight and the
-  larger train icon are hover-only overlays. TV media buttons have no hover
-  change, but a click switches that button to its pressed/active frame; the
-  three media buttons are mutually exclusive. When the clip ends the buttons
-  are released and the music starts again with a new random track
-  (`aviNotify`, `ABC.EXE` 1000:0e89). The title is
-  whole at rest and separates
-  into syllables (`CYM BAL KI`) only while hovered. The syllable strip is a
-  separate pre-rendered bitmap blitted at native size, not runtime text; its
-  lettering is slightly lighter than the baked title, as on the disc.
-* **Puzzle placement (traced, 1008:1509):** a piece is picked by a click and
-  placed by a click on its slot. A correct slot turns the piece and the slot
-  special (frame -2, nothing drawn), so the tray shows its background and the
-  slot the puzzle picture underneath; no piece bitmap is moved. Selecting a
-  piece switches its tinted tray frame to the original-colour frame. Dragging
-  a piece onto its slot is a port addition (the original ignores a
-  press-move-release).
-* **Colouring palette and fill:** the rounded swatches are baked into `tlo`;
-  the selected colour is the separate bow-tie-shaped sprite and is the only
-  palette sprite shown (initial selection: green). Swatch colours come from
-  the centre of the palette chip, and the flood fill uses the original black
-  line art as its barrier. Anti-aliased grey edge pixels are recoloured as
-  well, so fills meet the ink instead of leaving a light rim.
-* **One voice at a time (original):** every cue goes through `sndPlaySound`
-  (`TWavePlayer`), so a new cue stops the one playing. The port lets the
-  wrong-answer buzz mix over speech. A crayon speaks its hover cue when it has
-  finished rising (`TWysunBMP` 1008:387d: `_Skok` px per 55 ms tick), not when
-  the pointer arrives. MIDI music runs independently.
-* **Video/audio:** the picture follows the soundtrack actually heard (R4,
-  `src/avclock.c`), and a clip lasts its full stream length (photo clips hold
-  their pictures through null frames); leaving a scene or closing a video
-  stops its sound.
-  TV and credits videos stop the background MIDI playlist; when a TV clip
-  ends, a new random track starts (the original's `PlayRandom`); dismissing
-  a clip with ESC (a port addition) resumes the interrupted track. While a video is active its soundtrack is exclusive:
-  speech and SFX requests are ignored, and generic stop-all operations cannot
-  stop the video track.
-* **Activity completion:** a solved game now stays on its completed screen;
-  the child leaves with the blue `kBack` pencil (or the train icon where
-  present). There is no automatic return to the word scene.
-* **Correct/wrong-answer feedback:** Zgadywanka 1 plays the selected
-  hotspot's spoken cue (`WAV/1d.WAV` for the correct record, `1a/1b/1c` for
-  the distractors) instead of the empty `waveK` player. The wrong-answer buzz
-  is mixed over the distractor's explanation, so the child hears both “what
-  this is” and the wrong feedback.
-* **Szczegoly highlights and cues:** found differences are marked with red
-  ellipse outlines (the `x/y` hotspots are ellipse bounds, not rectangles);
-  clicks outside the ellipse are ignored and silent. Each difference plays
-  the short `wave` success cue. When only one difference remains, the
-  `_WaveLicznikAlarm` cue (MOST: `04a.WAV`) plays; the `_WaveLicznik` summary
-  (`04b.WAV`) plays only after the last difference.
-* **Zgadywanka cue timing:** Zgadywanka 2 plays the selected object’s spoken
-  cue on each correct pick; Zgadywanka 3/4 play the short `waveOK` cue on each
-  non-final match. The longer `_WaveLicznik` recording is the completion
-  message and now plays only when the whole task is finished.
-
-Where the original data is ambiguous, the port uses the observable behaviour
-and documents the inference:
-
-* **Zgadywanka 1** — visible `o_i` is the correct object, visible `z_i` are
-  distractors; correct plays `AnimOK`, wrong plays `AnimZle`.
-* **Zgadywanka 2** — `o_i` are the correct object hotspots, `n_i` the wrong
-  ones, `z_i` the result sprites revealed in the scene. When `_Licznik` is 0
-  the visible `o` count is used so the two affected pages stay playable.
-* **Zgadywanka 3** — `o_i` silhouettes and `z_i` objects pair by index.
-* **Zgadywanka 4** — visible `o_i` are the targets; `_Licznik = 100` is kept
-  as the original “no target” sentinel.
-* **Skladanka** — clicking a tray part places it immediately in its `_MapHS`
-  slot (the original has no second drop click); `TMapowanie` coordinates are
-  relative to the `map` picture, and a part's `_BMPNumerSpecial` selects which
-  target frame is shown. Alternative parts replace the same slot; clicking the
-  same part again takes it out. Completion counts distinct filled slots, not
-  pieces.
-* **Puzzle** — pieces `kNN` and slots `pNN` pair by index; pieces draw opaque,
-  the board slots are `Canvas.Rectangle`s in their `Color`.
-* **Spot the difference** — found pairs turn abnormal and draw a 4-px ellipse
-  in the components' `Color` on both pictures.
+The full list (port fixes, traced original behaviour, items still waiting for
+evidence, and port additions) is in
+[`docs/PLAN.md`](docs/PLAN.md#behaviour-original-port-fixes-and-port-additions).
 
 ---
 
@@ -444,7 +257,7 @@ and documents the inference:
 
 A headless regression suite lives in [`tests/run.sh`](tests/run.sh). It checks
 the parser counts, loads and renders every scene, walks the train→letter→word
-→game→word flow, completes every activity, verifies the YETI fix, absent-clip
+→game→word flow, completes every activity that has a counter, verifies the YETI fix, absent-clip
 handling and task-cue playback, checks IGLO navigation, and plays video clips:
 
 ```bash
@@ -504,9 +317,10 @@ SDL_VIDEODRIVER=dummy ./build/abc-sdl --data docs/abc-re/abc --mute \
     --shot 3016 --out /tmp/3016.png
 ```
 
-Scripted interaction (headless). Commands: `scene ID`, `move X Y`,
+Scripted interaction (headless). Common commands: `scene ID`, `move X Y`,
 `click X Y`, `down/up X Y`, `wait MS`, `player X Y`, `render`, `dump`,
-`shot FILE`.
+`shot FILE`; also touch (`tap`, `tdown`, `tmove`, `tup`), `seed N`,
+`fix NAME on|off` and `stall`. `abc-sdl --help` lists them all.
 
 ```
 scene 1001
@@ -532,36 +346,20 @@ Set `ABC_DEBUG=1` for component-draw, palette and train-box diagnostics.
 
 ## Video playback
 
-AVI clips are demuxed and decoded with FFmpeg. Video frames are drawn 1:1 into
-the scene's `TEkran` rectangle (320×240, the clip size; nearest scaling for any
-other size); the credits
-clip (`AUTORZY.AVI`) plays full-screen from the train hub's rabbit. The
-stream's audio is decoded once to 44.1 kHz stereo PCM and played through the
-same mixer as the WAV one-shots. Clip time is the soundtrack's played
-position minus the output latency, continuing on the game clock once the sound
-has drained; every frame is decoded in order and the newest due frame is shown,
-so a slow frame catches up instead of drifting. Pausing (Android background)
-freezes clip and sound. Scripts use the virtual clock instead; closing the
-video or changing scenes stops its audio. TV and credits clips pause the
-scene's MIDI playlist while they play and resume it afterwards. When FFmpeg is
-unavailable at build time the old placeholder card is used instead.
+AVI clips are demuxed and decoded with FFmpeg and drawn 1:1 into the scene's
+`TEkran` rectangle (320×240, the clip size); the credits clip (`AUTORZY.AVI`)
+plays full-screen from the train hub's rabbit. The clip's audio goes through
+the same mixer as the WAVs, and the picture follows the soundtrack actually
+heard (`src/avclock.c`, REPAIR_PLAN R4), so a slow frame catches up instead of
+drifting. When FFmpeg is unavailable at build time a placeholder card is shown.
 
 ## Cursors
 
 The brush (`PEDZEL`) and the twelve maze letters (`LIT_C`, `LIT_D`, …) are
-`RT_GROUP_CURSOR` resources in `ABC.EXE`. `src/ne.c` reads them from the
-user's executable at run time; nothing extracted from the EXE is stored in
-the repository. Cursor pixels follow the Windows rule (AND 0 + XOR 0 black, AND 0 + XOR 1
-white, AND 1 transparent; no disc cursor uses the inverting combination), and
-the port draws them into the 640×480 picture, so they scale with it; saved
-pictures and screenshots leave them out. `TLoadCursors` loads its `Kursory`
-names as cursors `OdNumeru`, `OdNumeru`+1, … (1008:3355), and the component
-under the pointer selects one through its `Cursor` property: the brush shows
-only over the colouring area (`HSMalowanka.Cursor = 1`); elsewhere the system
-arrow stands in for Windows' own arrow (not on the disc). In the maze, `TLoadCursors` loads the
-word's letter cursor and `TLabirynt` names it as its object
-(`_KursorObiekt = 1`): while the letter is carried it is the cursor; at rest
-`TLabirynt` draws its own masked `_BMP` letter.
+read by `src/ne.c` from the user's `ABC.EXE` at run time; nothing extracted
+from the EXE is stored in the repository. They are drawn into the 640×480
+picture with the Windows AND/XOR rule, so they scale with it; saved pictures
+and screenshots leave them out.
 
 **Next milestones**
 

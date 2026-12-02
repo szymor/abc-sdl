@@ -8,8 +8,8 @@ which the app copies into private app storage.
 
 The `addon/` tree is embedded in the APK and replaces the private copy every
 time the game starts; there is no add-on folder picker.  It may hold only
-project-made files (currently none); everything derived from the disc is read
-from the user's own `abc/` folder at run time.
+project-made files (today the CC BY igloo photo, see `addon/README.md`);
+everything derived from the disc is read from the user's own data at run time.
 
 ---
 
