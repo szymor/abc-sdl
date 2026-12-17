@@ -11,13 +11,15 @@ abc-sdl
 abc-sdl.exe
 
 # Runtime artefacts
-screenshots/
+/screenshots/
 tests/out/
 # Screenshots and renders of the original are derived from copyrighted art and
-# stay local.  (The few quoted in the RE docs live in the abc-re submodule.)
+# stay local.  (The few quoted in the RE docs live in the abc-re submodule;
+# the README's screenshots in docs/screenshots/ are a deliberate exception.)
 *.png
 !android/icon/*.png
 !android/app/src/main/res/mipmap-*/*.png
+!docs/screenshots/*.png
 
 # Editors / OS
 .vscode/
