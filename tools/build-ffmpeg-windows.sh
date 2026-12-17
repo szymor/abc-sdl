@@ -3,7 +3,7 @@
 # and version: tools/ffmpeg-config.sh) as shared DLLs, so a user can replace
 # them with their own build of the same FFmpeg version (LGPL-2.1 §6).
 #
-# Native, in an MSYS2 MINGW64 shell (needs make, diffutils, curl, tar, xz):
+# Native, in an MSYS2 UCRT64 shell (needs make, diffutils, curl, tar, xz):
 #   tools/build-ffmpeg-windows.sh
 # Cross-compiling from Linux with mingw-w64:
 #   CROSS_PREFIX=x86_64-w64-mingw32- tools/build-ffmpeg-windows.sh

@@ -77,16 +77,16 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-sdl3
-            mingw-w64-x86_64-sdl3-mixer
-            mingw-w64-x86_64-python
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-sdl3-mixer
+            mingw-w64-ucrt-x86_64-python
             make
             diffutils
             curl
@@ -147,7 +147,7 @@ jobs:
           copy_dlls() {
             local binary="$1"
             local dll name
-            for dll in $(ldd "$binary" | awk '{print $3}' | grep -E '^/mingw64/bin/.*\.dll$' || true); do
+            for dll in $(ldd "$binary" | awk '{print $3}' | grep -E '^/ucrt64/bin/.*\.dll$' || true); do
               name=$(basename "$dll")
               if [ ! -f "$dest/$name" ]; then
                 cp "$dll" "$dest/$name"
@@ -168,8 +168,8 @@ jobs:
           for dll in "$dest"/*.dll; do
             b=$(basename "$dll")
             [ -f "$ff/bin/$b" ] && continue
-            pkg=$(pacman -Qqo "/mingw64/bin/$b")
-            d="$lic/${pkg#mingw-w64-x86_64-}"
+            pkg=$(pacman -Qqo "/ucrt64/bin/$b")
+            d="$lic/${pkg#mingw-w64-ucrt-x86_64-}"
             mkdir -p "$d"
             echo "$b" >> "$d/FILES"
             if [ ! -f "$d/VERSION" ]; then
